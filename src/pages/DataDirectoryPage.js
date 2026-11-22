@@ -375,7 +375,7 @@ export default function DataDirectoryPage() {
           filename: `companheiro-emoto-backup-${new Date().toISOString().slice(0, 10)}.json`,
         });
         if (!result.success) throw new Error(result.error || 'Falha ao exportar o backup.');
-        setMessage({ type: 'success', text: `Backup completo salvo em ${result.filePath}. Foram exportadas ${result.exportedKeys} chaves do localStorage e uma cópia do banco SQLite.` });
+        setMessage({ type: 'success', text: `Backup completo salvo em ${result.filePath}. Foram exportadas ${result.exportedKeys} chaves do localStorage, ${result.inventoryCount || 0} item(ns) do Inventário e uma cópia do banco SQLite.` });
       } else {
         const blob = new Blob([JSON.stringify({ app: 'CompanheiroEmoto', format: 'full-data-export', version: 1, exported_at: new Date().toISOString(), localStorage: collectLocalStorage() }, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
@@ -407,9 +407,12 @@ export default function DataDirectoryPage() {
         else localStorage.setItem(key, String(value));
       });
       if (result.pendingRestart) setPendingRestart(true);
+      const inventoryMessage = result.inventoryRestored?.source === 'json'
+        ? ` ${result.inventoryRestored.imported || 0} item(ns) novo(s) do Inventário foram adicionados sem substituir registros existentes.`
+        : '';
       setMessage({ type: 'success', text: result.databaseRestored
-        ? `Backup importado com ${Object.keys(imported).length} chaves e banco SQLite restaurado. Reinicie o aplicativo para aplicar tudo.`
-        : `Backup importado com ${Object.keys(imported).length} chaves. Recarregue o aplicativo para atualizar as telas.` });
+        ? `Backup importado com ${Object.keys(imported).length} chaves e banco SQLite restaurado.${inventoryMessage} Reinicie o aplicativo para aplicar tudo.`
+        : `Backup importado com ${Object.keys(imported).length} chaves.${inventoryMessage} Recarregue o aplicativo para atualizar as telas.` });
     } catch (error) {
       setMessage({ type: 'error', text: error.message || 'Não foi possível importar o backup.' });
     } finally {
@@ -459,7 +462,7 @@ export default function DataDirectoryPage() {
 
           <section style={{ background: 'var(--bg-card)', border: '1px solid var(--border-normal)', borderRadius: 10, padding: 20 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}><Database size={16} style={{ color: 'var(--accent-green)' }} /><span style={{ fontFamily: 'Michroma,sans-serif', fontSize: 13, fontWeight: 700, letterSpacing: '.05em' }}>BACKUP COMPLETO</span></div>
-            <div style={{ color: 'var(--text-muted)', fontSize: 11, lineHeight: 1.6, marginBottom: 14 }}>Exporta todas as chaves do localStorage e uma cópia do banco SQLite. O arquivo JSON e o banco ficam em <code>CompanheiroEmoto/backup</code>.</div>
+            <div style={{ color: 'var(--text-muted)', fontSize: 11, lineHeight: 1.6, marginBottom: 14 }}>Exporta todas as chaves do localStorage, os registros completos do Inventário de Itens (incluindo imagens, reservas e craft) e uma cópia do banco SQLite. O arquivo JSON e o banco ficam em <code>CompanheiroEmoto/backup</code>.</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <ActionButton icon={Download} tone="green" onClick={exportFullBackup} disabled={busy === 'export'}>{busy === 'export' ? 'Exportando...' : 'Exportar todos os dados'}</ActionButton>
               <ActionButton icon={Upload} tone="purple" onClick={importFullBackup} disabled={busy === 'import'}>{busy === 'import' ? 'Importando...' : 'Importar backup completo'}</ActionButton>
@@ -483,4 +486,3 @@ export default function DataDirectoryPage() {
     </>
   );
 }
-

@@ -6,6 +6,7 @@ const { createMobileServer, DEFAULT_PORT: MOBILE_DEFAULT_PORT } = require('./mob
 const { fileSignature, saveDatabaseSnapshot } = require('./dbPersistence.cjs');
 const { MAX_UEX_ENDPOINT_LENGTH, normalizeUexEndpoint } = require('./uexEndpoint.cjs');
 const { parseInventoryImageDataUrl, safeInventoryImageName } = require('./inventoryImage.cjs');
+const { buildInventoryBackup, inventoryBackupCount } = require('./inventoryBackup.cjs');
 const fs   = require('fs');
 const SCMDB_CATALOG = require('./scmdbBlueprintCatalog.json');
 const isDev = process.env.NODE_ENV === 'development';
@@ -2388,7 +2389,7 @@ ipcMain.handle('inventory-create', (event, item) => {
      item.size||'', item.grade||'', item.manufacturer||'',
      item.condition||'Good', Number(item.value_auec)||0,
      item.is_contraband?1:0, item.notes||'',
-      item.is_crafted?1:0, JSON.stringify(item.craft_status||[]), JSON.stringify(item.craft_materials||[]), String(item.item_image||''), JSON.stringify(item.reservations||[])]);
+      item.is_crafted?1:0, JSON.stringify(item.craft_status||[]), JSON.stringify(item.craft_materials||[]), JSON.stringify(item.craft_attachments||[]), String(item.item_image||''), JSON.stringify(item.reservations||[])]);
   const id = queryOne('SELECT last_insert_rowid() as id').id;
   saveDb();
   return { success: true, id };
@@ -2425,6 +2426,54 @@ ipcMain.handle('inventory-get-stats', () => {
   const contraband = queryOne('SELECT COUNT(*) as c FROM inventory_items WHERE is_contraband=1').c;
   return { total, totalValue, bySys, byCat, contraband };
 });
+
+function exportInventoryRecords() {
+  return buildInventoryBackup(queryAll('SELECT * FROM inventory_items ORDER BY id'));
+}
+
+function importInventoryRecords(section) {
+  const records = Array.isArray(section?.records) ? section.records : [];
+  let imported = 0;
+  let skipped = 0;
+  db.run('BEGIN');
+  try {
+    for (const record of records) {
+      if (!record || !Number.isInteger(Number(record.id)) || Number(record.id) <= 0 || !String(record.name || '').trim()) {
+        skipped += 1;
+        continue;
+      }
+      const before = queryOne('SELECT id FROM inventory_items WHERE id=?', [Number(record.id)]);
+      db.run(`INSERT OR IGNORE INTO inventory_items
+        (id,name,category,subcategory,system,location_type,location_name,container,
+         quantity,unit,size,grade,manufacturer,condition,value_auec,is_contraband,notes,
+         is_crafted,craft_status,craft_materials,craft_attachments,item_image,reservations,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
+        Number(record.id), String(record.name), record.category || 'Miscellaneous', record.subcategory || '',
+        record.system || 'Stanton', record.location_type || 'Station', record.location_name || '', record.container || '',
+        Number(record.quantity) >= 0 ? Number(record.quantity) : 0, record.unit || 'un', record.size || '',
+        record.grade || '', record.manufacturer || '', record.condition || 'Good', Number(record.value_auec) || 0,
+        record.is_contraband ? 1 : 0, record.notes || '', record.is_crafted ? 1 : 0,
+        typeof record.craft_status === 'string' ? record.craft_status : JSON.stringify(record.craft_status || []),
+        typeof record.craft_materials === 'string' ? record.craft_materials : JSON.stringify(record.craft_materials || []),
+        typeof record.craft_attachments === 'string' ? record.craft_attachments : JSON.stringify(record.craft_attachments || []),
+        String(record.item_image || ''),
+        typeof record.reservations === 'string' ? record.reservations : JSON.stringify(record.reservations || []),
+        record.created_at || new Date().toISOString(), record.updated_at || record.created_at || new Date().toISOString(),
+      ]);
+      if (before) skipped += 1;
+      else imported += 1;
+    }
+    db.run('COMMIT');
+    if (imported) saveDb();
+    return { imported, skipped, total: records.length };
+  } catch (error) {
+    try { db.run('ROLLBACK'); } catch (_) {}
+    throw error;
+  }
+}
+
+ipcMain.handle('inventory-export-backup', () => exportInventoryRecords());
+ipcMain.handle('inventory-import-backup', (event, section) => importInventoryRecords(section));
 
 // ── Diretório central de dados ────────────────────────────────────────────────
 function makeBackupStamp() {
@@ -2762,17 +2811,19 @@ ipcMain.handle('data-export-full', (event, payload = {}) => {
     const sqliteName = `companheiro-emoto-database-${stamp}.db`;
     const sqlitePath = path.join(backupDir, sqliteName);
     if (dbPath && fs.existsSync(dbPath)) fs.copyFileSync(dbPath, sqlitePath);
+    const inventory = exportInventoryRecords();
     const backup = {
       app: APP_DIR_NAME,
       format: 'full-data-export',
-      version: 1,
+      version: 2,
       exported_at: new Date().toISOString(),
       dataRoot,
       sqlite_file: sqliteName,
       localStorage: payload.localStorage && typeof payload.localStorage === 'object' ? payload.localStorage : {},
+      inventory,
     };
     fs.writeFileSync(filePath, JSON.stringify(backup, null, 2), 'utf8');
-    return { success: true, filePath, sqlitePath, exportedKeys: Object.keys(backup.localStorage).length };
+    return { success: true, filePath, sqlitePath, exportedKeys: Object.keys(backup.localStorage).length, inventoryCount: inventoryBackupCount(inventory) };
   } catch (error) {
     return { success: false, error: error.message };
   }
@@ -2808,7 +2859,19 @@ ipcMain.handle('data-import-full', async () => {
       databaseRestartRequired = true;
     }
   }
-  return { success: true, filePath, backup: parsed, databaseRestored, pendingRestart: databaseRestored };
+  // Backups antigos não possuem esta seção. Quando não há snapshot SQLite,
+  // restaura apenas registros válidos e nunca substitui IDs já existentes.
+  let inventoryRestored = { imported: 0, skipped: 0, total: 0, source: 'none' };
+  if (!databaseRestored && parsed.inventory) {
+    try {
+      inventoryRestored = { ...importInventoryRecords(parsed.inventory), source: 'json' };
+    } catch (error) {
+      return { success: false, error: `Não foi possível restaurar o Inventário de Itens: ${error.message}` };
+    }
+  } else if (databaseRestored) {
+    inventoryRestored = { imported: 0, skipped: inventoryBackupCount(parsed.inventory), total: inventoryBackupCount(parsed.inventory), source: 'sqlite' };
+  }
+  return { success: true, filePath, backup: parsed, databaseRestored, inventoryRestored, pendingRestart: databaseRestored };
 });
 
 // ── Mission monitor ───────────────────────────────────────────────────────────

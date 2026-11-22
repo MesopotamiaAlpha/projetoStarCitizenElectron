@@ -103,14 +103,18 @@ export function cargoComposition(amount, unit) {
   const formattedTotal = formatCargoNumber(split.scu, 9);
   const formattedWhole = formatCargoNumber(split.wholeScu, 0);
   const formattedFraction = formatCargoNumber(fractionScu, 9);
+  const formattedRemainder = formatCargoNumber(split.remainderCscu, 9);
+  const fractionText = normalizeCargoUnit(unit) === 'cSCU'
+    ? `${formattedRemainder} cSCU`
+    : `${formattedFraction} SCU`;
   return {
     ...split,
     unit: normalizeCargoUnit(unit),
     fractionScu,
     // Fórmula principal: a parte fracionária continua sendo expressa em SCU.
     // Ex.: 754,3 cSCU = 7 SCU + 0,543 SCU = 7,543 SCU.
-    text: `${formattedWhole} SCU + ${formattedFraction} SCU`,
-    formulaText: `${formattedWhole} SCU + ${formattedFraction} SCU = ${formattedTotal} SCU`,
+    text: `${formattedWhole} SCU + ${fractionText}`,
+    formulaText: `${formattedWhole} SCU + ${fractionText} = ${formattedTotal} SCU`,
     cscuText: `${formatCargoNumber(split.base, 9)} cSCU interno`,
     totalText: `${formattedTotal} SCU total · ${formatCargoNumber(split.base, 9)} cSCU`,
   };
@@ -151,9 +155,11 @@ export function parseCargoInput(value, unit = '') {
     return Number(normalized) || 0;
   }
 
-  // No padrão brasileiro, 12.911 cSCU costuma representar 12.911 unidades,
-  // isto é, doze mil novecentos e onze cSCU. Mantemos 0.001 como fração.
-  if (raw.includes('.') && isCargoUnit(unit)) {
+  // O jogo normalmente exibe SCU, mSCU e μSCU com ponto decimal:
+  // "1.960 SCU" significa 1,960 SCU, não 1.960 SCU (mil novecentos e sessenta).
+  // Mantemos a heurística de milhar somente para cSCU, cuja entrada legada
+  // "12.911 cSCU" representa doze mil novecentos e onze cSCU.
+  if (raw.includes('.') && normalizeCargoUnit(unit) === 'cSCU') {
     const parts = raw.split('.');
     const looksLikeThousands = parts.length > 1
       && parts[0] !== '0'

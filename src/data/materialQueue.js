@@ -334,7 +334,13 @@ export function calcShoppingList(queue, stockEntries, inventoryItems = null) {
       // Para unidades de carga, a soma ocorre em cSCU mesmo quando as blueprints
       // misturam SCU, cSCU, mSCU ou μSCU.
       if (!isCargoUnit(map[key].unit) && isCargoUnit(ing.unit)) map[key].unit = normalizeCargoUnit(ing.unit);
-      map[key].usedBy.push({ bpName: bp.bpName, qty: Number(ing.quantity) * (Number(bp.quantity)||1), quality_min: qualityMin, quality_operator: qualityOperator });
+      map[key].usedBy.push({
+        bpName: bp.bpName,
+        qty: Number(ing.quantity) * (Number(bp.quantity)||1),
+        unit: normalizeCargoUnit(ing.unit || 'un'),
+        quality_min: qualityMin,
+        quality_operator: qualityOperator,
+      });
     }
   }
 

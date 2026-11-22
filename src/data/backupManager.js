@@ -2,7 +2,7 @@
 // A maior parte dos dados vive em localStorage. Blueprints customizadas (cadastradas
 // manualmente) vivem no banco SQLite do Electron — essa categoria usa IPC em vez de
 // localStorage pra exportar/importar. Armaduras e Inventário de Itens também vivem
-// lá e ainda não têm backup — ver UNSUPPORTED_CATEGORIES.
+// lá e são exportados por IPC para que imagens, reservas e dados de craft sejam preservados.
 
 const DATA_OVERRIDE_PREFIX = 'sc_data_override_';
 const BACKUP_APP_NAME = 'Companheiro Emoto';
@@ -22,6 +22,7 @@ export const BACKUP_CATEGORIES = [
   { id:'locations',   label:'Locais Administrados',              keys:['sc_locations_admin_v1'] },
   { id:'missionadmin', label:'Gerenciador de Missões',              keys:['sc_mission_admin_v1'] },
   { id:'inventory-taxonomy', label:'Categorias e Subcategorias do Inventário', keys:['sc_inventory_taxonomy_v1'] },
+  { id:'inventory-items', label:'Inventário de Itens (SQLite)', electron:'inventory' },
   { id:'mission-auto-monitor', label:'Monitor Automático de Missões', keys:['sc_mission_auto_monitor_v1'] },
   { id:'blueprints',  label:'Blueprints do Usuário / SCMDB', electron:'blueprints' },
   { id:'uexsales',    label:'Vendas UEX (Marketplace)',        keys:['sc_uex_sales_v1','sc_uex_catalog_v1'] },
@@ -33,10 +34,9 @@ export const BACKUP_CATEGORIES = [
   { id:'provenance',  label:'Procedência dos Dados',           keys:['sc_provenance_v1'] },
 ];
 
-// Categorias que ainda NÃO são cobertas (dados vivem no SQLite do Electron, não no localStorage)
+// Categorias legadas que não fazem parte do backup modular.
 export const UNSUPPORTED_CATEGORIES = [
   'Armaduras (Todas as Armaduras / Meus Sets)',
-  'Inventário de Itens',
 ];
 
 function keysForCategory(cat) {
@@ -62,6 +62,10 @@ async function fetchElectronCategoryData(cat) {
     if (!window.electronAPI?.bpExportCustom) return [];
     try { return await window.electronAPI.bpExportCustom(); } catch { return []; }
   }
+  if (cat.electron === 'inventory') {
+    if (!window.electronAPI?.inventoryExportBackup) return { records: [] };
+    try { return await window.electronAPI.inventoryExportBackup(); } catch { return { records: [] }; }
+  }
   return [];
 }
 
@@ -69,14 +73,17 @@ async function fetchElectronCategoryData(cat) {
 export async function countCategoryItems(cat) {
   if (cat.electron) {
     const list = await fetchElectronCategoryData(cat);
-    return list.length;
+    return cat.electron === 'inventory' ? (list.records || []).length : list.length;
   }
   return keysForCategory(cat).reduce((total, k) => total + countFromRaw(localStorage.getItem(k)), 0);
 }
 
 /** Mesma contagem, mas lendo de um backup já carregado (pra tela de restauração). */
 export function countCategoryItemsFromBackup(cat, backup) {
-  if (cat.electron) return backup.electron?.[cat.electron]?.length || 0;
+  if (cat.electron) {
+    const value = backup.electron?.[cat.electron];
+    return cat.electron === 'inventory' ? (value?.records || []).length : (value?.length || 0);
+  }
   const keys = cat.dynamicPrefix
     ? Object.keys(backup.data).filter(k => k.startsWith(cat.dynamicPrefix))
     : cat.keys;
@@ -138,7 +145,12 @@ export async function readBackupFile(file) {
 /** Quais categorias conhecidas este backup realmente contém dados. */
 export function categoriesInBackup(backup) {
   return BACKUP_CATEGORIES.filter(cat => {
-    if (cat.electron) return !!(backup.electron && backup.electron[cat.electron]?.length);
+    if (cat.electron) {
+      const value = backup.electron && backup.electron[cat.electron];
+      return cat.electron === 'inventory'
+        ? Boolean(value?.records?.length)
+        : Boolean(value?.length);
+    }
     if (cat.dynamicPrefix) {
       return Object.keys(backup.data).some(k => k.startsWith(cat.dynamicPrefix));
     }
@@ -160,6 +172,17 @@ export async function restoreBackup(backup, selectedIds) {
         if (res.imported) details.push(`${res.imported} nova${res.imported !== 1 ? 's' : ''}`);
         if (res.updated) details.push(`${res.updated} atualizada${res.updated !== 1 ? 's' : ''}`);
         if (res.skipped) details.push(`${res.skipped} sem alteração`);
+        labels.push(`${cat.label}${details.length ? ` (${details.join(', ')})` : ''}`);
+      }
+      continue;
+    }
+    if (cat.electron === 'inventory') {
+      if (window.electronAPI?.inventoryImportBackup && backup.electron?.inventory) {
+        const res = await window.electronAPI.inventoryImportBackup(backup.electron.inventory);
+        restoredKeys += res.imported || 0;
+        const details = [];
+        if (res.imported) details.push(`${res.imported} novo${res.imported !== 1 ? 's' : ''}`);
+        if (res.skipped) details.push(`${res.skipped} já existente(s)/inválido(s)`);
         labels.push(`${cat.label}${details.length ? ` (${details.join(', ')})` : ''}`);
       }
       continue;

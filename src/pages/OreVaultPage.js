@@ -27,6 +27,7 @@ import {
   cargoComposition,
   analyzeCargoQuantityInput,
 } from '../data/cargoUnits';
+import { summarizeOreVaultByOre, findMixedOreUnits } from '../data/oreVaultAnalytics';
 
 // ── Lista completa de minérios do Star Citizen (atualizada SCMDB/SCMINER 2026) ──
 const ORE_DATABASE = {
@@ -163,6 +164,24 @@ function getStoredDisplay(entry) {
   const displayUnit = normalizeCargoUnit(entry?.input_unit || storedUnit);
   const base = toCargoBase(entry?.quantity, storedUnit);
   return { quantity:fromCargoBase(base, displayUnit), unit:displayUnit };
+}
+
+function VaultQualitySummary({ entries }) {
+  const summaries = useMemo(() => summarizeOreVaultByOre(entries), [entries]);
+  const mixedUnits = useMemo(() => findMixedOreUnits(entries), [entries]);
+  if (!summaries.length) return null;
+  return (
+    <div style={{ marginBottom: 14, padding: 12, background: 'rgba(56,189,248,.045)', border: '1px solid rgba(56,189,248,.18)', borderRadius: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 8, color: 'var(--accent-primary)', fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.08em' }}><Star size={12} /> Lotes separados por qualidade, unidade e local</div>
+      {mixedUnits.length > 0 && <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 9, padding: '7px 8px', background: 'rgba(251,191,36,.08)', border: '1px solid rgba(251,191,36,.25)', borderRadius: 6, color: 'var(--accent-gold)', fontSize: 10, lineHeight: 1.45 }}><AlertTriangle size={12} style={{ flexShrink: 0, marginTop: 1 }} /><span><strong>Unidades misturadas:</strong> {mixedUnits.map(item => `${item.ore_name} (${item.units.join(' + ')})`).join(', ')}. Os lotes permanecem separados e não são somados silenciosamente.</span></div>}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(250px,1fr))', gap: 6 }}>
+        {summaries.map(summary => <div key={summary.ore_name} style={{ padding: '7px 9px', background: 'rgba(0,0,0,.12)', border: '1px solid var(--border-subtle)', borderRadius: 6 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11, fontWeight: 800, color: getOreColor(summary.ore_name) }}><span>{summary.ore_name}</span><span style={{ color: 'var(--text-muted)', fontSize: 9 }}>{summary.total_entries} entrada(s)</span></div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 5 }}>{summary.lots.map(lot => <span key={lot.key} title={`${lot.location} · ${lot.refined ? 'Refinado' : 'Não refinado'}`} style={{ padding: '2px 5px', borderRadius: 4, background: lot.quality !== '—' ? 'rgba(251,191,36,.1)' : 'rgba(148,163,184,.1)', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)', fontSize: 9, fontFamily: 'Share Tech Mono,monospace' }}>Q{lot.quality} · {lot.unit} · {lot.location}</span>)}</div>
+        </div>)}
+      </div>
+    </div>
+  );
 }
 
 function mergeOreQuantities(existing, incoming) {
@@ -1053,6 +1072,8 @@ export default function OreVaultPage() {
           {(showForm||editEntry) && (
             <OreForm initial={editEntry} preselectedOre={preOre} locationsVersion={locationsVersion} defaultDestination={editEntry ? null : oreVaultDefaultDestination} onSave={handleSave} onCancel={()=>{setShowForm(false);setEditEntry(null);setPreOre(null);}}/>
           )}
+
+          <VaultQualitySummary entries={vault.entries || []} />
 
           {/* Breadcrumb */}
           <div style={{display:'flex',alignItems:'center',gap:6,marginBottom:14,flexWrap:'wrap'}}>

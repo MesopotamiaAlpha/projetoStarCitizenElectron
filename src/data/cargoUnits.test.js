@@ -27,6 +27,17 @@ describe('cargoUnits', () => {
     expect(parseCargoInput('129,11', 'SCU')).toBe(129.11);
   });
 
+  test('trata ponto como decimal em SCU e soma 1.960 com 0.245 corretamente', () => {
+    expect(parseCargoInput('1.960', 'SCU')).toBe(1.96);
+    expect(parseCargoInput('0.245', 'SCU')).toBe(0.245);
+    const total = cargoEquivalentTotal([
+      { quantity: parseCargoInput('1.960', 'SCU'), unit: 'SCU' },
+      { quantity: parseCargoInput('0.245', 'SCU'), unit: 'SCU' },
+    ], 'SCU');
+    expect(total).toEqual({ total: 2.205, unit: 'SCU' });
+    expect(toCargoBase(total.total, total.unit)).toBe(220.5);
+  });
+
   test('soma entradas compatíveis em uma unidade escolhida', () => {
     const result = cargoEquivalentTotal([
       { quantity: 1, unit: 'SCU' },
