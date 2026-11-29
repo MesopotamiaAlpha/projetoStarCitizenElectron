@@ -15,6 +15,7 @@ import {
   getWikeloScripRequirement,
   publishWikeloUpdate,
   scanWikeloMissions,
+  updateWikeloCollected,
 } from '../data/wikeloInventory';
 
 // ── Storage ───────────────────────────────────────────────────────────────────
@@ -227,7 +228,7 @@ function MissionItemRow({ item, missionId, onUpdate, onDelete, onScan, inventory
     const newQty = adjMode === 'add'
       ? Math.min(needed, qty + n)
       : Math.max(0, qty - n);
-    onUpdate(missionId, { ...item, collected: newQty });
+    onUpdate(missionId, updateWikeloCollected(item, newQty));
     setAdjVal('');
   }
 
@@ -286,14 +287,14 @@ function MissionItemRow({ item, missionId, onUpdate, onDelete, onScan, inventory
             <Edit3 size={10}/>
           </button>
           <button
-            onClick={() => onUpdate(missionId, { ...item, collected: Math.max(0, qty - 1), from_inventory: Math.min(fromInv, Math.max(0, qty - 1)), inventory_scanned_at: null })}
+            onClick={() => onUpdate(missionId, { ...updateWikeloCollected(item, Math.max(0, qty - 1)), inventory_scanned_at: null })}
             style={{ width:24, height:24, borderRadius:4, border:'1px solid rgba(251,113,133,0.25)', background:'rgba(251,113,133,0.06)', color:'var(--accent-red)', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center' }}
             title="Remover uma unidade coletada"
           >
             <Minus size={10}/>
           </button>
           <button
-            onClick={() => onUpdate(missionId, { ...item, collected: 0, from_inventory: 0, inventory_available: 0, inventory_reserved_for_wikelo: 0, inventory_source_locations: [], inventory_source_location: '', inventory_scanned_at: null })}
+            onClick={() => onUpdate(missionId, { ...item, collected: 0, from_inventory: 0, inventory_manual_override: false, inventory_available: 0, inventory_reserved_for_wikelo: 0, inventory_source_locations: [], inventory_source_location: '', inventory_scanned_at: null })}
             style={{ width:24, height:24, borderRadius:4, border:'1px solid rgba(251,191,36,0.25)', background:'rgba(251,191,36,0.06)', color:'var(--accent-gold)', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center' }}
             title="Zerar quantidade coletada deste item"
           >
@@ -321,7 +322,7 @@ function MissionItemRow({ item, missionId, onUpdate, onDelete, onScan, inventory
           {[1,5,10].map(n=>(
             <button key={n} onClick={()=>{
               const newQty = adjMode==='add' ? Math.min(needed,qty+n) : Math.max(0,qty-n);
-              onUpdate(missionId, {...item, collected:newQty});
+              onUpdate(missionId, updateWikeloCollected(item, newQty));
             }} style={{ padding:'3px 8px', background:adjMode==='add'?'rgba(52,211,153,0.07)':'rgba(251,113,133,0.07)', border:`1px solid ${adjMode==='add'?'rgba(52,211,153,0.2)':'rgba(251,113,133,0.2)'}`, borderRadius:4, color:adjMode==='add'?'var(--accent-green)':'var(--accent-red)', cursor:'pointer', fontSize:10, fontFamily:'Share Tech Mono,monospace' }}>
               {adjMode==='add'?'+':'-'}{n}
             </button>
@@ -537,10 +538,14 @@ export default function WikeloTrackerPage() {
   }
 
   function handleUpdateItem(mId, updatedItem) {
+    const currentItem = missions.find(m => m.id === mId)?.items?.find(item => item.id === updatedItem.id);
+    const normalizedItem = currentItem && Number(updatedItem?.collected) !== Number(currentItem?.collected)
+      ? updateWikeloCollected(updatedItem, updatedItem.collected)
+      : updatedItem;
     persist(missions.map(m => m.id!==mId ? m : {
       ...m,
       wikelo_delivery_error: null,
-      items: (m.items||[]).map(i => i.id===updatedItem.id ? updatedItem : i),
+      items: (m.items||[]).map(i => i.id===updatedItem.id ? normalizedItem : i),
     }));
   }
 

@@ -1,5 +1,24 @@
 export const WIKELO_UPDATED_EVENT = 'sc_wikelo_updated';
 
+// Mantém a origem do progresso coerente quando o usuário reduz manualmente
+// a quantidade coletada. Sem este ajuste, from_inventory permanecia maior que
+// collected e o próximo escaneamento recolocava o item automaticamente.
+export function updateWikeloCollected(item, collected) {
+  const previousCollected = Math.max(0, Number(item?.collected) || 0);
+  const nextCollected = Math.max(0, Number(collected) || 0);
+  const previousFromInventory = Math.max(0, Number(item?.from_inventory) || 0);
+  return {
+    ...item,
+    collected: nextCollected,
+    from_inventory: Math.min(previousFromInventory, nextCollected),
+    inventory_manual_override: nextCollected < previousCollected
+      ? true
+      : nextCollected > previousCollected
+        ? false
+        : Boolean(item?.inventory_manual_override),
+  };
+}
+
 export function publishWikeloUpdate(missions = []) {
   try {
     window.dispatchEvent(new CustomEvent(WIKELO_UPDATED_EVENT, {
@@ -81,6 +100,15 @@ export function scanWikeloItem(item, inventoryItems = []) {
   const available = getInventoryItemQuantity(item?.name, inventoryItems);
   const previousCollected = Math.max(0, Number(item?.collected) || 0);
   const previousInventoryContribution = Math.max(0, Number(item?.from_inventory) || 0);
+  if (item?.inventory_manual_override) {
+    return {
+      ...item,
+      collected: Math.min(needed, previousCollected),
+      from_inventory: Math.min(previousInventoryContribution, previousCollected),
+      inventory_available: available,
+      inventory_scanned_at: new Date().toISOString(),
+    };
+  }
   const manualCollected = Math.max(0, previousCollected - previousInventoryContribution);
   const inventoryContribution = Math.min(available, Math.max(0, needed - manualCollected));
   const collected = Math.min(needed, manualCollected + inventoryContribution);
@@ -138,6 +166,19 @@ export function scanWikeloMissions(missions = [], inventoryItems = [], targetNam
       const needed = Math.max(0, Number(item?.needed) || 0);
       const previousCollected = Math.max(0, Number(item?.collected) || 0);
       const previousInventoryContribution = Math.max(0, Number(item?.from_inventory) || 0);
+      if (item?.inventory_manual_override) {
+        const alreadyReserved = reservations.get(target) || 0;
+        reservations.set(target, alreadyReserved + previousInventoryContribution);
+        return {
+          ...item,
+          collected: Math.min(needed, previousCollected),
+          from_inventory: Math.min(previousInventoryContribution, previousCollected),
+          inventory_available: sourceInfo.sources.reduce((sum, source) => sum + source.quantity, 0),
+          inventory_source_locations: sourceInfo.labels,
+          inventory_source_location: sourceInfo.labels.join(' | '),
+          inventory_scanned_at: scannedAt,
+        };
+      }
       const manualCollected = Math.max(0, previousCollected - previousInventoryContribution);
       const alreadyReserved = reservations.get(target) || 0;
       const availableForThisMission = Math.max(0, sourceInfo.sources.reduce((sum, source) => sum + source.quantity, 0) - alreadyReserved);

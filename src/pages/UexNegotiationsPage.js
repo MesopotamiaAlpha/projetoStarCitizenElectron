@@ -8,6 +8,7 @@ import {
 import {
   getNegotiationClosure, closeNegotiation, registerNegotiationSale,
 } from '../data/uexSales';
+import { loadUexCatalog } from '../data/uexSales';
 import { buildUexListingUrl } from '../data/uexNegotiations';
 import { UEX_ACTIVE_NEGOTIATION_EVENT, UEX_TEXTS_UPDATED_EVENT, dispatchUexUiEvent } from '../data/uexUiEvents';
 import { claimNotificationSound } from '../data/notificationSoundGate';
@@ -152,16 +153,33 @@ function SaleCompletionModal({ negotiation, onCancel, onConfirm, saving }) {
   const initialUnitPrice = numericInputValue(negotiation?.unit_price || negotiation?.unitPrice || negotiation?.price) || (initialTotal > 0 ? initialTotal / initialQuantity : 0);
   const [quantity, setQuantity] = useState(String(initialQuantity));
   const [unitPriceInput, setUnitPriceInput] = useState(initialUnitPrice > 0 ? String(initialUnitPrice) : '');
+  const [additionalItems, setAdditionalItems] = useState([]);
+  const primaryListingId = String(negotiation?.listing_id || negotiation?.id_listing || negotiation?.listing?.id || '').trim();
+  const catalogItems = useMemo(() => loadUexCatalog().filter(item => String(item?.title || '').trim() && (!primaryListingId || String(item.id) !== primaryListingId)), [primaryListingId]);
   const [error, setError] = useState('');
   const qty = numericInputValue(quantity);
   const unitPrice = numericInputValue(unitPriceInput);
   const total = qty > 0 && unitPrice > 0 ? qty * unitPrice : 0;
+  const additionalTotal = additionalItems.reduce((sum, item) => sum + (numericInputValue(item.quantity) * numericInputValue(item.unitPrice)), 0);
+
+  function updateAdditional(index, field, value) {
+    setAdditionalItems(items => items.map((item, itemIndex) => {
+      if (itemIndex !== index) return item;
+      if (field === 'listingId') {
+        const listing = catalogItems.find(candidate => String(candidate.id) === String(value));
+        return { ...item, listingId: value, title: listing?.title || '', unitPrice: listing?.price ? String(listing.price) : item.unitPrice, quality: listing?.quality || '', location: listing?.location || '' };
+      }
+      return { ...item, [field]: value };
+    }));
+  }
 
   function submit(event) {
     event.preventDefault();
     if (!Number.isFinite(qty) || qty <= 0) { setError('Informe uma quantidade maior que zero.'); return; }
     if (!Number.isFinite(unitPrice) || unitPrice <= 0) { setError('Informe um valor unitário maior que zero.'); return; }
-    onConfirm({ quantity: Math.round(qty), unitPrice, totalRevenue: total });
+    const selectedAdditional = additionalItems.map(item => ({ ...item, quantity: Math.round(numericInputValue(item.quantity)), unitPrice: numericInputValue(item.unitPrice) })).filter(item => item.listingId && item.title && item.quantity > 0 && item.unitPrice > 0);
+    if (selectedAdditional.length !== additionalItems.length) { setError('Preencha ou remova todos os itens adicionais.'); return; }
+    onConfirm({ quantity: Math.round(qty), unitPrice, totalRevenue: total, additionalItems: selectedAdditional });
   }
 
   const fieldStyle = { width: '100%', boxSizing: 'border-box', padding: '9px 10px', background: 'var(--bg-base)', border: '1px solid var(--border-subtle)', borderRadius: 6, color: 'var(--text-primary)', fontFamily: 'Share Tech Mono,monospace', fontSize: 14, outline: 'none' };
@@ -171,7 +189,7 @@ function SaleCompletionModal({ negotiation, onCancel, onConfirm, saving }) {
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 14 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--accent-green)', fontFamily: 'Michroma,sans-serif', fontSize: 13, fontWeight: 800 }}><Coins size={16} /> CONCLUIR VENDA</div>
-            <div style={{ marginTop: 6, color: 'var(--text-secondary)', fontSize: 11, lineHeight: 1.5 }}>Informe o que foi realmente vendido. A quantidade pode ser maior que a quantidade do anúncio.</div>
+            <div style={{ marginTop: 6, color: 'var(--text-secondary)', fontSize: 11, lineHeight: 1.5 }}>Informe o item principal e, se necessário, outros anúncios incluídos na mesma negociação.</div>
           </div>
           <button type="button" onClick={onCancel} disabled={saving} style={{ width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'transparent', border: '1px solid var(--border-subtle)', borderRadius: 5, color: 'var(--text-muted)', cursor: 'pointer' }}>×</button>
         </div>
@@ -184,6 +202,21 @@ function SaleCompletionModal({ negotiation, onCancel, onConfirm, saving }) {
           <label style={{ color: 'var(--text-muted)', fontSize: 10, fontWeight: 800, textTransform: 'uppercase' }}>Valor unitário<input type="number" min="0.01" step="0.01" value={unitPriceInput} onChange={event => setUnitPriceInput(event.target.value)} placeholder="Ex.: 400000" style={{ ...fieldStyle, marginTop: 5 }} /></label>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 12, padding: '9px 11px', background: 'rgba(52,211,153,0.06)', border: '1px solid rgba(52,211,153,0.18)', borderRadius: 7, color: 'var(--text-secondary)', fontSize: 11 }}><div style={{ display:'flex', justifyContent:'space-between', gap:10 }}><span>Valor unitário</span><strong style={{ color: 'var(--text-secondary)', fontFamily: 'Share Tech Mono,monospace' }}>{unitPrice > 0 ? `${unitPrice.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} aUEC` : '—'}</strong></div><div style={{ display:'flex', justifyContent:'space-between', gap:10 }}><span>Total calculado ({qty > 0 ? qty : 0} × unitário)</span><strong style={{ color: 'var(--accent-green)', fontFamily: 'Share Tech Mono,monospace' }}>{total > 0 ? `${total.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} aUEC` : '—'}</strong></div></div>
+        <div style={{ marginTop: 12, padding: '10px 11px', background: 'rgba(167,139,250,0.06)', border: '1px solid rgba(167,139,250,0.22)', borderRadius: 7 }}>
+          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:8, marginBottom:8 }}><strong style={{ color:'var(--accent-purple)', fontSize:11 }}>OUTROS ITENS DA MESMA NEGOCIAÇÃO</strong><button type="button" onClick={() => setAdditionalItems(items => [...items, { listingId:'', title:'', quantity:'1', unitPrice:'' }])} disabled={!catalogItems.length || saving} style={{ padding:'4px 7px', background:'rgba(167,139,250,0.12)', border:'1px solid rgba(167,139,250,0.32)', borderRadius:5, color:'var(--accent-purple)', cursor:'pointer', fontSize:10, fontWeight:800 }}>+ Adicionar item</button></div>
+          {!catalogItems.length && <div style={{ color:'var(--text-muted)', fontSize:10 }}>Nenhum outro anúncio foi encontrado no catálogo local.</div>}
+          {additionalItems.map((item, index) => {
+            const lineTotal = numericInputValue(item.quantity) * numericInputValue(item.unitPrice);
+            return <div key={`${index}-${item.listingId}`} style={{ display:'grid', gridTemplateColumns:'minmax(0,1.8fr) 0.65fr 0.9fr auto', gap:6, alignItems:'end', marginTop: index ? 7 : 0 }}>
+              <label style={{ color:'var(--text-muted)', fontSize:9, fontWeight:800 }}>ANÚNCIO<select value={item.listingId} onChange={event => updateAdditional(index, 'listingId', event.target.value)} style={{ ...fieldStyle, marginTop:4, fontSize:11 }}><option value="">Selecione...</option>{catalogItems.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.title}{candidate.location ? ` · ${candidate.location}` : ''}</option>)}</select></label>
+              <label style={{ color:'var(--text-muted)', fontSize:9, fontWeight:800 }}>QTD<input type="number" min="1" step="1" value={item.quantity} onChange={event => updateAdditional(index, 'quantity', event.target.value)} style={{ ...fieldStyle, marginTop:4, fontSize:11 }} /></label>
+              <label style={{ color:'var(--text-muted)', fontSize:9, fontWeight:800 }}>UNITÁRIO<input type="number" min="0.01" step="0.01" value={item.unitPrice} onChange={event => updateAdditional(index, 'unitPrice', event.target.value)} style={{ ...fieldStyle, marginTop:4, fontSize:11 }} /></label>
+              <button type="button" onClick={() => setAdditionalItems(items => items.filter((_, itemIndex) => itemIndex !== index))} title="Remover item adicional" style={{ height:34, padding:'0 8px', background:'transparent', border:'1px solid rgba(251,113,133,0.3)', borderRadius:5, color:'var(--accent-red)', cursor:'pointer', fontSize:14 }}>×</button>
+              <div style={{ gridColumn:'1 / -1', textAlign:'right', color:'var(--text-muted)', fontSize:10 }}>Subtotal: <strong style={{ color:'var(--accent-purple)' }}>{lineTotal > 0 ? `${lineTotal.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} aUEC` : '—'}</strong></div>
+            </div>;
+          })}
+        </div>
+        <div style={{ display:'flex', justifyContent:'space-between', gap:10, marginTop:10, padding:'10px 11px', background:'rgba(52,211,153,0.09)', border:'1px solid rgba(52,211,153,0.25)', borderRadius:7, color:'var(--text-secondary)', fontSize:11 }}><span>Total da negociação</span><strong style={{ color:'var(--accent-green)', fontFamily:'Share Tech Mono,monospace', fontSize:15 }}>{(total + additionalTotal) > 0 ? `${(total + additionalTotal).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} aUEC` : '—'}</strong></div>
         {error && <div style={{ marginTop: 10, color: 'var(--accent-red)', fontSize: 11 }}>{error}</div>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
           <button type="button" onClick={onCancel} disabled={saving} style={{ padding: '8px 12px', background: 'transparent', border: '1px solid var(--border-subtle)', borderRadius: 6, color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 11, fontWeight: 700 }}>Cancelar</button>
@@ -448,6 +481,9 @@ function NegotiationThread({ negotiation, onBack, onConsumeArmorStock, onConsume
         vaultConsumption: result?.vaultConsumption || null,
         armorConsumption: result?.armorConsumption || null,
         inventoryConsumption: result?.inventoryConsumption || null,
+        additionalItems: result?.sale?.additional_items || [],
+        additionalConsumption: result?.additionalConsumption || [],
+        totalRevenue: result?.sale?.total_revenue || null,
       });
       setClosure({ ...savedClosure, sale: result?.sale || null });
       setSaleModalOpen(false);
@@ -543,6 +579,7 @@ function NegotiationThread({ negotiation, onBack, onConsumeArmorStock, onConsume
             {closure.status === 'success' && closure.armorConsumption?.status === 'failed' && <><br/><span style={{ color:'var(--accent-gold)' }}>Venda registrada, mas a coleção de armaduras não foi descontada: {closure.armorConsumption.message || 'estoque insuficiente ou vínculo inválido.'}</span></>}
             {closure.status === 'success' && closure.inventoryConsumption?.status === 'consumed' && <><br/><span style={{ color:'var(--accent-green)' }}>Inventário de Itens atualizado: quantidade vendida descontada.</span></>}
             {closure.status === 'success' && closure.inventoryConsumption?.status === 'failed' && <><br/><span style={{ color:'var(--accent-gold)' }}>Venda registrada, mas o Inventário de Itens não foi descontado: {closure.inventoryConsumption.message || 'estoque insuficiente ou vínculo inválido.'}</span></>}
+            {closure.status === 'success' && closure.additionalItems?.length > 0 && <><br/><span style={{ color:'var(--accent-purple)' }}>Incluídos na mesma venda: {closure.additionalItems.map(item => `${item.title} ×${item.quantity} (${Number(item.total || 0).toLocaleString('pt-BR')} aUEC)`).join(' · ')}. Total da negociação: {Number(closure.totalRevenue || 0).toLocaleString('pt-BR')} aUEC.</span></>}
           </span>
         </div>
       ) : (

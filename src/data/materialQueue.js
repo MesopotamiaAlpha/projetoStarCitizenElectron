@@ -397,6 +397,47 @@ export function calcShoppingList(queue, stockEntries, inventoryItems = null) {
     }).sort((a,b) => b.remaining - a.remaining);
 }
 
+// Resumo de prontidão da fila sem consumir ou alterar nenhum estoque.
+// Mantém o detalhe por blueprint e também o déficit separado por exigência de qualidade.
+export function getBlueprintQueueSummary(queue, shoppingList = []) {
+  const list = Array.isArray(shoppingList) ? shoppingList : [];
+  const blueprints = (queue?.queuedBlueprints || []).map(bp => {
+    const ingredients = bp.ingredients || [];
+    const lines = ingredients.map(ingredient => list.find(item => item.key === materialKey(
+      ingredient.material_name,
+      getIngredientQualityMin(ingredient),
+      getIngredientQualityOperator(ingredient),
+    )));
+    const readyMaterials = lines.filter(item => !item || item.remaining <= 1e-9).length;
+    return {
+      bpId: bp.bpId,
+      bpName: bp.bpName,
+      quantity: Number(bp.quantity) || 1,
+      totalMaterials: ingredients.length,
+      readyMaterials,
+      missingMaterials: Math.max(0, ingredients.length - readyMaterials),
+      ready: ingredients.length > 0 && readyMaterials === ingredients.length,
+    };
+  });
+
+  const deficits = list.filter(item => item.remaining > 1e-9).map(item => ({
+    material_name: item.material_name,
+    key: item.key,
+    unit: item.unit,
+    quality_min: item.quality_min,
+    quality_operator: item.quality_operator,
+    remaining: item.remaining,
+    usedBy: [...new Set((item.usedBy || []).map(entry => entry.bpName).filter(Boolean))],
+  }));
+
+  return {
+    blueprints,
+    readyBlueprints: blueprints.filter(item => item.ready),
+    blockedBlueprints: blueprints.filter(item => !item.ready),
+    deficits,
+  };
+}
+
 // Check if a blueprint is in the queue
 export { toBase, fromBase, baseUnit };
 export function isBlueprintQueued(bpId) {

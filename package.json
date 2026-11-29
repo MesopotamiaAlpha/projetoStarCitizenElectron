@@ -1,8 +1,8 @@
 {
   "name": "companheiro-emoto",
-  "version": "3.0.2",
-  "description": "Companheiro Emoto 3.0.2 — Star Citizen Companion App com acesso mobile local",
-  "author": "Companheiro Emoto",
+  "version": "3.6.4",
+  "description": "Companheiro Emoto 3.6.4 — Star Citizen Companion App com acesso mobile local",
+  "author": "Djzefx",
   "main": "electron/main.js",
   "scripts": {
     "react-start": "cross-env BROWSER=none CI=true react-scripts start",

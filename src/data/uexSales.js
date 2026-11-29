@@ -140,6 +140,22 @@ export function buildNegotiationSale(negotiation, overrides = {}) {
   };
 }
 
+function normalizeAdditionalSaleItems(items) {
+  return (Array.isArray(items) ? items : []).map(item => {
+    const quantity = Math.max(1, Math.round(numericValue(item?.quantity, item?.qty, 1)));
+    const unitPrice = numericValue(item?.unitPrice, item?.price);
+    return {
+      listingId: textValue(item?.listingId, item?.id),
+      title: textValue(item?.title, item?.name),
+      quantity,
+      unitPrice: Math.round(unitPrice),
+      total: Math.round(quantity * unitPrice),
+      quality: textValue(item?.quality),
+      location: textValue(item?.location),
+    };
+  }).filter(item => item.title && item.unitPrice > 0 && item.total > 0);
+}
+
 function findCatalogEntry(catalog, sale) {
   return catalog.find(item => (
     sale.source_negotiation_hash && item.source_negotiation_hash === sale.source_negotiation_hash
@@ -181,6 +197,9 @@ function buildCatalogEntry(existing, sale) {
 
 export async function registerNegotiationSale(negotiation, overrides = {}, consumers = {}) {
   const sale = buildNegotiationSale(negotiation, overrides);
+  const additionalItems = normalizeAdditionalSaleItems(overrides.additionalItems);
+  sale.additional_items = additionalItems;
+  sale.total_revenue += additionalItems.reduce((sum, item) => sum + item.total, 0);
   if (!sale.source_negotiation_hash) throw new Error('A negociação não possui hash identificador.');
   if (!sale.title) throw new Error('A negociação não informa o nome do item.');
   if (sale.total_revenue <= 0 || sale.price <= 0) throw new Error('A negociação não informa um preço válido para registrar a venda.');
@@ -230,7 +249,9 @@ export async function registerNegotiationSale(negotiation, overrides = {}, consu
   const inventoryBinding = existingCatalog?.inventory_binding || {};
   const armorPieceIds = Array.isArray(inventoryBinding.armorPieceIds) ? inventoryBinding.armorPieceIds : (Array.isArray(inventoryBinding.armor_piece_ids) ? inventoryBinding.armor_piece_ids : []);
   const armorSetIds = Array.isArray(inventoryBinding.armorSetIds) ? inventoryBinding.armorSetIds : (Array.isArray(inventoryBinding.armor_set_ids) ? inventoryBinding.armor_set_ids : []);
-  if (!previousSale && (armorPieceIds.length || armorSetIds.length) && typeof consumers.onConsumeArmorStock === 'function') {
+  if (previousSale?.armor_consumption_status !== 'consumed'
+    && (armorPieceIds.length || armorSetIds.length)
+    && typeof consumers.onConsumeArmorStock === 'function') {
     armorConsumption = await consumers.onConsumeArmorStock({ pieceIds: armorPieceIds, setIds: armorSetIds, quantity: sale.qty });
     armorConsumption = {
       ...armorConsumption,
@@ -245,7 +266,9 @@ export async function registerNegotiationSale(negotiation, overrides = {}, consu
   const locationKeys = Array.isArray(inventoryBinding.locationKeys)
     ? inventoryBinding.locationKeys
     : (Array.isArray(inventoryBinding.location_keys) ? inventoryBinding.location_keys : (inventoryBinding.locationKey ? [inventoryBinding.locationKey] : []));
-  if (!previousSale && locationKeys.length && typeof consumers.onConsumeInventoryStock === 'function') {
+  if (previousSale?.inventory_consumption_status !== 'consumed'
+    && locationKeys.length
+    && typeof consumers.onConsumeInventoryStock === 'function') {
     inventoryConsumption = await consumers.onConsumeInventoryStock({ name: sale.title, locationKeys, quantity: sale.qty, listing: existingCatalog || sale });
     inventoryConsumption = {
       ...inventoryConsumption,
@@ -270,6 +293,34 @@ export async function registerNegotiationSale(negotiation, overrides = {}, consu
   const catalogIndex = existingCatalog ? catalog.indexOf(existingCatalog) : -1;
   if (catalogIndex >= 0) catalog[catalogIndex] = catalogEntry;
   else catalog.unshift(catalogEntry);
+  const additionalConsumption = Array.isArray(previousSale?.additional_consumption) ? previousSale.additional_consumption : [];
+  for (const item of (additionalConsumption.length ? [] : additionalItems)) {
+    const linkedCatalog = catalog.find(entry => (
+      item.listingId && String(entry.id) === String(item.listingId)
+    ) || normalizeIdentity(entry.title) === normalizeIdentity(item.title));
+    if (!linkedCatalog) {
+      additionalConsumption.push({ ...item, status: 'not_linked', message: 'Anúncio adicional não encontrado no catálogo local.' });
+      continue;
+    }
+    const available = numericValue(linkedCatalog.in_stock);
+    linkedCatalog.in_stock = Math.max(0, available - item.quantity);
+    linkedCatalog.is_sold_out = linkedCatalog.in_stock <= 0 ? 1 : 0;
+    linkedCatalog.last_sale_at = new Date().toISOString();
+    let inventory = { success: true, status: 'not_linked', message: 'Nenhum local do Inventário de Itens foi vinculado.' };
+    const binding = linkedCatalog.inventory_binding || {};
+    const locationKeys = Array.isArray(binding.locationKeys)
+      ? binding.locationKeys
+      : (Array.isArray(binding.location_keys) ? binding.location_keys : (binding.locationKey ? [binding.locationKey] : []));
+    if (locationKeys.length && typeof consumers.onConsumeInventoryStock === 'function') {
+      const result = await consumers.onConsumeInventoryStock({ name: linkedCatalog.title, locationKeys, quantity: item.quantity, listing: linkedCatalog });
+      inventory = { ...result, status: result?.success ? (result?.consumed ? 'consumed' : 'not_linked') : 'failed', message: result?.message || '' };
+    }
+    additionalConsumption.push({ ...item, status: 'consumed', inventoryConsumption: inventory });
+  }
+  savedSale.additional_consumption = additionalConsumption;
+  const updatedSaleIndex = sales.findIndex(item => item.id === savedSale.id);
+  if (updatedSaleIndex >= 0) sales[updatedSaleIndex] = savedSale;
+  saveUexSales(sales);
   saveUexCatalog(catalog);
   dispatchStorageEvent('sc_uex_sales_updated', { hash: sale.source_negotiation_hash });
 
@@ -281,6 +332,7 @@ export async function registerNegotiationSale(negotiation, overrides = {}, consu
     vaultConsumption,
     armorConsumption,
     inventoryConsumption,
+    additionalConsumption,
   };
 }
 

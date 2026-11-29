@@ -16,6 +16,7 @@ import {
 import { markMissionScripFailed, isMissionScripFailureStatus, getMissionScripStatus, missionScripStatusLabel, normalizeScripType, scripTypeToName } from '../data/unknownVault';
 import { dispatchMissionRewardsToDefaultInventory, SECURE_DRIVE_ITEM_NAME, getMissionRewardStatus } from '../data/missionRewardDispatch';
 import { groupRecurringMissions, missionBelongsToGroup } from '../data/missionGrouping';
+import { getMissionTimerElapsed, missionTimerStartMs, startMissionTimer, stopMissionTimer } from '../data/missionTimer';
 import {
   Plus, Trash2, Check, CheckCircle2, Clock, AlertTriangle,
   Search, MapPin, Users, Package, Crosshair, Edit3, X, Save,
@@ -120,6 +121,11 @@ function displayMissionAnalysisTitle(title) {
 }
 function isWalletOut(mission) { return mission?.status === 'Saiu da carteira'; }
 function walletOutAmount(mission) { return isWalletOut(mission) ? Math.abs(Number(mission.reward) || 0) : 0; }
+function missionAccessCost(mission) {
+  const explicit = Math.abs(Number(mission?.access_cost) || 0);
+  if (explicit > 0) return explicit;
+  return isWalletOut(mission) || Number(mission?.reward) < 0 ? Math.abs(Number(mission?.reward) || 0) : 0;
+}
 function hasPendingAutoReward(mission) {
   const reward = Number(mission?.reward);
   return Boolean(mission?.auto)
@@ -713,7 +719,7 @@ function MissionForm({ initial, onSave, onCancelar, objLibrary, missionCatalog }
     const defaults = {
       id:null,title:'',type:typeOptions[0]?.name || 'Bounty Hunt',faction:factionOptions[0]?.name || 'Free',
       system:systemOptions[0]?.name || 'Stanton',location:'',difficulty:'Médio',status:'Active',
-      reward:0,reputation_gain:0,crew_needed:1,notes:'',bug_description:'',
+      reward:0,access_cost:0,reputation_gain:0,crew_needed:1,notes:'',bug_description:'',
       created_at:localISOString(),completed_at:null,
       objectives:[],timer_elapsed:0,
       scrip_type:null,scrip_qty:0,scrip_dispatched:false,scrip_dispatch_error:'',
@@ -727,6 +733,7 @@ function MissionForm({ initial, onSave, onCancelar, objLibrary, missionCatalog }
   const [showSug,setShowSug]=useState(false);
   const [error,setError]=useState('');
   const [rewardDisplay,setRewardDisplay]=useState(initial?.reward>0?ptMoney(initial.reward):'');
+  const [accessCostDisplay,setAccessCostDisplay]=useState(initial?.access_cost>0?ptMoney(initial.access_cost):'');
   const set=(k,v)=>setData(p=>({...p,[k]:v}));
 
   const suggestions=useMemo(()=>{
@@ -747,6 +754,7 @@ function MissionForm({ initial, onSave, onCancelar, objLibrary, missionCatalog }
   function handleSave() {
     if(!data.title.trim()){setError('Título obrigatório.');return;}
     const normalizedReward = Math.abs(Number(data.reward) || 0);
+    const normalizedAccessCost = Math.abs(Number(data.access_cost) || 0);
     if(data.status==='Saiu da carteira' && normalizedReward <= 0){setError('Informe o valor que saiu da carteira.');return;}
     const scripType = normalizeScripType(data.scrip_type);
     const scripQty = scripType ? Math.max(0, Math.floor(Number(data.scrip_qty) || 0)) : 0;
@@ -754,6 +762,7 @@ function MissionForm({ initial, onSave, onCancelar, objLibrary, missionCatalog }
     if (scripType && scripQty <= 0) { setError('Informe uma quantidade de scrip maior que zero.'); return; }
     const saved={...data,
       reward:normalizedReward,
+      access_cost:normalizedAccessCost,
       id:data.id||Date.now(),
       scrip_type:scripType,
       scrip_qty:scripQty,
@@ -804,7 +813,7 @@ function MissionForm({ initial, onSave, onCancelar, objLibrary, missionCatalog }
         </div>
       </div>
 
-      <div style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr',gap:9,marginBottom:9}}>
+      <div style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr 1fr',gap:9,marginBottom:9}}>
         <div><label style={LS}>Localização</label><input style={IS} value={data.location||''} onChange={e=>set('location',e.target.value)} placeholder="Ex: Yela Belt, Lorville bunker..."/></div>
         <div>
           <label style={{...LS,color:data.status==='Saiu da carteira'?'var(--accent-red)':LS.color}}>{data.status==='Saiu da carteira'?'Valor que saiu da carteira (aUEC)':'Recompensa (aUEC)'}</label>
@@ -820,6 +829,15 @@ function MissionForm({ initial, onSave, onCancelar, objLibrary, missionCatalog }
               ÷{data.crew_needed} = {ptMoney(Math.floor(data.reward/data.crew_needed))}/pessoa
             </div>
           )}
+        </div>
+        <div>
+          <label style={{...LS,color:data.access_cost>0?'var(--accent-red)':LS.color}}>Custo para iniciar (aUEC)</label>
+          <input style={IS} type="text" inputMode="numeric" value={accessCostDisplay}
+            onChange={e=>{setAccessCostDisplay(e.target.value);set('access_cost',parseMoney(e.target.value));}}
+            onBlur={()=>setAccessCostDisplay(data.access_cost>0?ptMoney(data.access_cost):'')}
+            placeholder="ex: 25.000"
+          />
+          <div style={{marginTop:3,fontSize:10,color:'var(--text-muted)'}}>Valor pago para aceitar ou iniciar.</div>
         </div>
         <div><label style={LS}>Reputação</label><input style={IS} type="number" min="0" value={data.reputation_gain||0} onChange={e=>set('reputation_gain',Number(e.target.value))}/></div>
       </div>
@@ -1332,9 +1350,10 @@ function MissionCard({ mission, onEdit, onDelete, onStatusChange, onClockUpdate,
   const [quickRewardOpen,setQuickRewardOpen]=useState(false);
   const [quickReward,setQuickReward]=useState('');
   const [delConf,setDelConf]=useState(false);
-  const [localElapsed,setLocalElapsed]=useState(mission.timer_elapsed||0);
-  const [running,setRunning]=useState(false);
-  const startRef=useRef(null);
+  const initialStartedAt = missionTimerStartMs(mission.timer_started_at);
+  const [running,setRunning]=useState(Boolean(mission.timer_running && initialStartedAt));
+  const [localElapsed,setLocalElapsed]=useState(() => getMissionTimerElapsed(mission));
+  const startRef=useRef(initialStartedAt);
   const tickRef=useRef(null);
   const TipoIcon=TYPE_ICONS[mission.type]||Crosshair;
   const rewardPending = hasPendingAutoReward(mission);
@@ -1343,15 +1362,22 @@ function MissionCard({ mission, onEdit, onDelete, onStatusChange, onClockUpdate,
   const secureDriveStatus = getMissionRewardStatus(mission, 'secure_drive');
 
   function startClock() {
-    clearInterval(tickRef.current);
-    startRef.current=Date.now()-localElapsed;
+    const startedMission = startMissionTimer({ ...mission, timer_elapsed: localElapsed });
+    startRef.current = missionTimerStartMs(startedMission.timer_started_at);
     setRunning(true);
-    tickRef.current=setInterval(()=>setLocalElapsed(Date.now()-startRef.current),1000);
+    onClockUpdate(mission.id, startedMission);
   }
   function stopClock()  {
-    clearInterval(tickRef.current);
+    const stoppedMission = stopMissionTimer({
+      ...mission,
+      timer_running: true,
+      timer_started_at: startRef.current ? new Date(startRef.current).toISOString() : mission.timer_started_at,
+      timer_elapsed: localElapsed,
+    });
     setRunning(false);
-    onClockUpdate(mission.id,localElapsed);
+    setLocalElapsed(stoppedMission.timer_elapsed);
+    startRef.current = null;
+    onClockUpdate(mission.id, stoppedMission);
   }
   function saveQuickReward(event) {
     event.preventDefault();
@@ -1363,9 +1389,21 @@ function MissionCard({ mission, onEdit, onDelete, onStatusChange, onClockUpdate,
     setQuickReward('');
   }
   useEffect(() => {
-    if (!running) setLocalElapsed(Number(mission.timer_elapsed) || 0);
-  }, [mission.id, mission.timer_elapsed, running]);
-  useEffect(()=>()=>clearInterval(tickRef.current),[]);
+    if (!running) {
+      setLocalElapsed(Number(mission.timer_elapsed) || 0);
+      return undefined;
+    }
+    if (!startRef.current) startRef.current = missionTimerStartMs(mission.timer_started_at);
+    const updateElapsed = () => setLocalElapsed(getMissionTimerElapsed({
+      ...mission,
+      timer_running: true,
+      timer_started_at: startRef.current || mission.timer_started_at,
+      timer_elapsed: Number(mission.timer_elapsed) || 0,
+    }));
+    updateElapsed();
+    tickRef.current = setInterval(updateElapsed, 1000);
+    return () => clearInterval(tickRef.current);
+  }, [mission.id, mission.timer_started_at, mission.timer_elapsed, running]);
 
   const objsDone=(mission.objectives||[]).filter(o=>o.done).length;
   const objsTotal=(mission.objectives||[]).length;
@@ -1395,6 +1433,7 @@ function MissionCard({ mission, onEdit, onDelete, onStatusChange, onClockUpdate,
             <span>{mission.type}</span>
             {mission.faction&&<span style={{display:'flex',alignItems:'center',gap:2}}><Users size={9}/>{mission.faction}</span>}
             {mission.location&&<span style={{display:'flex',alignItems:'center',gap:2}}><MapPin size={9}/>{mission.location}</span>}
+            {missionAccessCost(mission)>0&&<span style={{display:'flex',alignItems:'center',gap:2,color:'var(--accent-red)'}}>💳 -{ptMoney(missionAccessCost(mission))} aUEC</span>}
             {objsTotal>0&&<span style={{color:objsDone===objsTotal?'var(--accent-green)':'var(--accent-primary)'}}>{objsDone}/{objsTotal} obj.</span>}
             {localElapsed>0&&<span style={{display:'flex',alignItems:'center',gap:2,color:'var(--accent-gold)'}}><Clock size={9}/>{fmtDuration(localElapsed)}</span>}
           </div>
@@ -1477,6 +1516,7 @@ function MissionDetailsModal({ mission, onClose, onEdit }) {
   const doneObjects = objects.filter(item => item.done).length;
   const rawReward = Number(mission.reward) || 0;
   const reward = Math.abs(rawReward);
+  const accessCost = missionAccessCost(mission);
   const auto = mission.auto === true;
   const isOut = isWalletOut(mission);
   const isCost = isOut || rawReward < 0;
@@ -1505,6 +1545,7 @@ function MissionDetailsModal({ mission, onClose, onEdit }) {
         </div>
         <div className="mission-detail-grid">
           <div className="mission-detail-stat"><span>{isCost ? 'Custo de acesso' : 'Recompensa'}</span><strong className={isCost ? 'danger' : 'gold'}>{reward > 0 ? `${isCost ? '-' : ''}${ptMoney(reward)} aUEC` : 'Não preenchida'}</strong></div>
+          {!isCost && accessCost > 0 && <div className="mission-detail-stat"><span>Taxa paga para iniciar</span><strong className="danger">-{ptMoney(accessCost)} aUEC</strong></div>}
           <div className="mission-detail-stat"><span>Localização</span><strong>{mission.location || 'Não informada'}</strong></div>
           <div className="mission-detail-stat"><span>Tripulação</span><strong>{mission.crew_needed || 1} jogador(es)</strong></div>
           <div className="mission-detail-stat"><span>Tempo registrado</span><strong>{mission.timer_elapsed > 0 ? fmtDuration(mission.timer_elapsed) : 'Não cronometrado'}</strong></div>
@@ -1527,10 +1568,11 @@ function MissionDetailsModal({ mission, onClose, onEdit }) {
 function DaySummary({ date, missions, losses, compact=false }) {
   const earned  = missions.reduce((a,m)=>a+earnedAmount(m),0);
   const walletOut = missions.reduce((a,m)=>a+walletOutAmount(m),0);
+  const accessCosts = missions.reduce((a,m)=>a+missionAccessCost(m),0);
   const failed  = missions.filter(m=>m.status==='Failed').reduce((a,m)=>a+(Number(m.reward)||0),0);
   const bugged  = missions.filter(m=>m.status==='Bugged').reduce((a,m)=>a+(Number(m.reward)||0),0);
   const lost    = losses.filter(l=>l.date===date).reduce((a,l)=>a+(Number(l.amount)||0),0);
-  const net     = earned - walletOut - lost;
+  const net     = earned - walletOut - accessCosts - lost;
   const total   = missions.length;
   const done    = missions.filter(m=>m.status==='Completed').length;
   const active  = missions.filter(m=>m.status==='Active').length;
@@ -1547,6 +1589,7 @@ function DaySummary({ date, missions, losses, compact=false }) {
         {failed>0&&<span style={{fontSize:11,color:'var(--accent-red)',fontFamily:'Share Tech Mono,monospace'}}>❌ {ptMoney(failed)}</span>}
         {bugged>0&&<span style={{fontSize:11,color:'#e17055',fontFamily:'Share Tech Mono,monospace'}}>🐛 {ptMoney(bugged)}</span>}
         {walletOut>0&&<span style={{fontSize:11,color:'var(--accent-red)',fontFamily:'Share Tech Mono,monospace'}}>💳 -{ptMoney(walletOut)}</span>}
+        {accessCosts>0&&<span style={{fontSize:11,color:'var(--accent-red)',fontFamily:'Share Tech Mono,monospace'}}>🔑 -{ptMoney(accessCosts)}</span>}
         {lost>0&&<span style={{fontSize:11,color:'var(--accent-red)',fontFamily:'Share Tech Mono,monospace'}}>💸 -{ptMoney(lost)}</span>}
         <span style={{fontFamily:'Michroma,sans-serif',fontSize:12,fontWeight:800,color:isGood?'var(--accent-green)':'var(--accent-red)'}}>
           NET {isGood?'+':''}{ptMoney(net)}
@@ -1944,6 +1987,25 @@ function ReuseModal({ missions, onSelect, onDelete, onClose, missionTypes }) {
                     {/* Variantes expandidas */}
                     {isExpanded && hasVariants && (
                       <div style={{borderTop:'1px solid var(--border-subtle)',background:'rgba(0,0,0,0.12)',padding:'6px 8px',display:'flex',flexDirection:'column',gap:4}}>
+                        <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(112px,1fr))',gap:5,padding:'4px 0 7px'}}>
+                          {[
+                            { label:'Taxa de conclusão', value:`${Math.round(g.successRate)}%`, color:'var(--accent-green)' },
+                            { label:'Recompensa total', value:`${ptMoney(g.totalReward)} aUEC`, color:'var(--accent-gold)' },
+                            { label:'Média concluída', value:`${ptMoney(g.averageReward)} aUEC`, color:'var(--accent-gold)' },
+                            { label:'Tempo médio', value:g.averageDurationMs > 0 ? fmtDuration(g.averageDurationMs) : '—', color:'var(--accent-primary)' },
+                            { label:'Retorno por hora', value:g.rewardPerHour > 0 ? `${ptMoney(g.rewardPerHour)} aUEC/h` : '—', color:'var(--accent-primary)' },
+                            { label:'Falhas / abandonos', value:`${g.failedCount} / ${g.abandonedCount}`, color:g.failedCount > 0 ? 'var(--accent-red)' : 'var(--text-muted)' },
+                          ].map(stat => (
+                            <div key={stat.label} style={{padding:'6px 7px',background:'rgba(255,255,255,0.025)',border:'1px solid var(--border-subtle)',borderRadius:5}}>
+                              <div style={{fontSize:8,color:'var(--text-muted)',textTransform:'uppercase',letterSpacing:'0.04em'}}>{stat.label}</div>
+                              <strong style={{display:'block',fontFamily:'Share Tech Mono,monospace',fontSize:10,color:stat.color,marginTop:2,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{stat.value}</strong>
+                            </div>
+                          ))}
+                        </div>
+                        <div style={{fontSize:9,color:'var(--text-muted)',padding:'0 4px 3px'}}>
+                          Melhor recompensa: <strong style={{color:'var(--accent-gold)'}}>{g.bestReward > 0 ? `${ptMoney(g.bestReward)} aUEC` : '—'}</strong>
+                          {' · '}Menor recompensa: <strong style={{color:'var(--text-secondary)'}}>{g.lowestReward > 0 ? `${ptMoney(g.lowestReward)} aUEC` : '—'}</strong>
+                        </div>
                         <div style={{fontSize:9,fontWeight:700,color:'var(--text-muted)',textTransform:'uppercase',letterSpacing:'0.08em',paddingLeft:4,marginBottom:2}}>
                           Execuções individuais preservadas — clique para reutilizar uma execução específica:
                         </div>
@@ -2340,6 +2402,31 @@ function StatsTab({ missions, losses, onReset }) {
     return days;
   },[missions,losses,period]);
 
+  const evolutionData = useMemo(() => {
+    const bucketCount = period <= 14 ? 4 : 6;
+    const bucketSize = Math.ceil(period / bucketCount);
+    return Array.from({ length: bucketCount }, (_, index) => {
+      const slice = dailyData.slice(index * bucketSize, Math.min((index + 1) * bucketSize, dailyData.length));
+      const total = slice.reduce((sum, day) => sum + day.count, 0);
+      const completed = slice.reduce((sum, day) => sum + day.completed, 0);
+      const earned = slice.reduce((sum, day) => sum + day.earned, 0);
+      return { label:`P${index + 1}`, title:slice.length ? `${slice[0].label} – ${slice[slice.length - 1].label}` : `Período ${index + 1}`, earned, count:total, completed, success:total ? Math.round(completed / total * 100) : 0 };
+    }).filter(item => item.count > 0 || item.earned > 0);
+  }, [dailyData, period]);
+
+  const evolutionTrend = useMemo(() => {
+    if (evolutionData.length < 2) return null;
+    const midpoint = Math.ceil(evolutionData.length / 2);
+    const previous = evolutionData.slice(0, midpoint);
+    const recent = evolutionData.slice(midpoint);
+    const total = (items, key) => items.reduce((sum, item) => sum + (Number(item[key]) || 0), 0);
+    const previousEarned = total(previous, 'earned');
+    const recentEarned = total(recent, 'earned');
+    const previousSuccess = total(previous, 'success') / previous.length;
+    const recentSuccess = total(recent, 'success') / recent.length;
+    return { earnedDelta:previousEarned > 0 ? (recentEarned - previousEarned) / previousEarned * 100 : null, successDelta:recentSuccess - previousSuccess };
+  }, [evolutionData]);
+
   const totalEarned =inAlcance.reduce((a,m)=>a+earnedAmount(m),0);
   const totalWalletOut=missions.filter(m=>isWalletOut(m)&&financialDateStr(m)>=cutdef).reduce((a,m)=>a+walletOutAmount(m),0);
   const totalFailed =inAlcance.filter(m=>m.status==='Failed').reduce((a,m)=>a+(Number(m.reward)||0),0);
@@ -2489,6 +2576,19 @@ function StatsTab({ missions, losses, onReset }) {
         </div>
       </div>
 
+      <div style={{background:'var(--bg-card)',border:'1px solid rgba(56,189,248,0.25)',borderRadius:8,padding:'14px',marginBottom:14}}>
+        <div className="modal-section-title"><TrendingUp size={11}/> Evolução no período selecionado</div>
+        <div style={{fontSize:10,color:'var(--text-muted)',marginBottom:10}}>Compare blocos consecutivos do período para identificar mudanças de volume, recompensas e taxa de sucesso.</div>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+          <div><div style={{fontSize:10,fontWeight:700,color:'var(--text-secondary)',marginBottom:4}}>Recompensas por bloco</div><BarChart data={evolutionData} valueKey="earned" labelKey="label" color="var(--accent-green)" height={92} suffix=" aUEC" noDataMsg="Sem dados no período"/></div>
+          <div><div style={{fontSize:10,fontWeight:700,color:'var(--text-secondary)',marginBottom:4}}>Taxa de sucesso por bloco</div><BarChart data={evolutionData} valueKey="success" labelKey="label" color="var(--accent-primary)" height={92} suffix="%" noDataMsg="Sem dados no período"/></div>
+        </div>
+        {evolutionTrend && <div style={{display:'flex',gap:12,flexWrap:'wrap',marginTop:9,paddingTop:8,borderTop:'1px solid var(--border-subtle)',fontSize:10,color:'var(--text-muted)'}}>
+          <span>Recompensa na segunda metade: <strong style={{color:evolutionTrend.earnedDelta === null ? 'var(--text-muted)' : evolutionTrend.earnedDelta >= 0 ? 'var(--accent-green)' : 'var(--accent-red)'}}>{evolutionTrend.earnedDelta === null ? 'sem base' : `${evolutionTrend.earnedDelta >= 0 ? '+' : ''}${evolutionTrend.earnedDelta.toFixed(1)}%`}</strong></span>
+          <span>Taxa de sucesso: <strong style={{color:evolutionTrend.successDelta >= 0 ? 'var(--accent-green)' : 'var(--accent-red)'}}>{evolutionTrend.successDelta >= 0 ? '+' : ''}{evolutionTrend.successDelta.toFixed(1)} p.p.</strong></span>
+        </div>}
+      </div>
+
       <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(270px,1fr))',gap:12,marginBottom:14}}>
         <div className="mission-stats-chart-card" style={{background:'var(--bg-card)',border:'1px solid var(--border-subtle)',borderRadius:8,padding:'13px'}}>
           <div className="modal-section-title"><BarChart3 size={11}/> Tipos mais realizados</div>
@@ -2564,7 +2664,7 @@ function MissionAutoInlinePanel({ onAutomaticEvent }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
 
   const refreshLocal = useCallback(() => setMonitor(loadMissionAutoMonitor()), []);
@@ -2827,7 +2927,15 @@ export default function MissionTrackerPage() {
     }
   }
 
-  function handleClockUpdate(id,elapsed){ persistMissions(missions.map(m=>m.id===id?{...m,timer_elapsed:elapsed}:m)); }
+  function handleClockUpdate(id, timerMission) {
+    const elapsed = Number(timerMission?.timer_elapsed) || 0;
+    persistMissions(missions.map(m => m.id === id ? {
+      ...m,
+      timer_elapsed: elapsed,
+      timer_running: Boolean(timerMission?.timer_running),
+      timer_started_at: timerMission?.timer_running ? (timerMission.timer_started_at || null) : null,
+    } : m));
+  }
 
   function handleAddLoss(amount,note,date) {
     const entry={id:Date.now(),amount:Number(amount)||0,note:note||'',date:date||todayStr(),created_at:new Date().toISOString()};

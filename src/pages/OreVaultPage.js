@@ -6,7 +6,7 @@ import {
   Gem, Minus, ArrowLeft, Camera, Download, Copy,
   Diamond, Sprout, History
 } from 'lucide-react';
-import { loadVault, addOreEntry, removeOreEntry, adjustOreEntryQuantity, transferOreEntry, wipeVault, loadVaultHistory, clearVaultHistory, loadOreVaultPreferences, saveOreVaultDefaultDestination, clearOreVaultDefaultDestination, ORE_VAULT_PREFERENCES_UPDATED_EVENT, ORE_VAULT_HISTORY_UPDATED_EVENT } from '../data/oreVault';
+import { loadVault, addOreEntry, removeOreEntry, adjustOreEntryQuantity, transferOreEntry, wipeVault, loadVaultHistory, clearVaultHistory, auditVaultHistory, loadOreVaultPreferences, saveOreVaultDefaultDestination, clearOreVaultDefaultDestination, ORE_VAULT_PREFERENCES_UPDATED_EVENT, ORE_VAULT_HISTORY_UPDATED_EVENT } from '../data/oreVault';
 import TransferModal from '../components/TransferModal';
 import { buildManagedLocationOptions, LOCATIONS_UPDATED_EVENT } from '../data/locations';
 import { getOreColor as getSharedOreColor } from '../data/oreColors';
@@ -719,7 +719,8 @@ function ImageExportModal({ dataUrl, onClose }) {
 
 const HISTORY_LABELS = { entry:'Entrada', update:'Edição', consume:'Saída/consumo', deduct:'Consumo no Tracking', transfer:'Transferência', remove:'Remoção', wipe:'Wipe total', adjust:'Ajuste manual' };
 
-function OreHistoryModal({ history, onClose, onClear }) {
+function OreHistoryModal({ history, vault, onClose, onClear }) {
+  const audit = auditVaultHistory(vault, history);
   return (
     <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.82)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1000,padding:20}}>
       <div style={{background:'var(--bg-card)',border:'1px solid var(--border-normal)',borderRadius:12,padding:20,maxWidth:920,width:'100%',maxHeight:'90vh',display:'flex',flexDirection:'column',boxShadow:'0 20px 60px rgba(0,0,0,0.7)'}}>
@@ -733,6 +734,12 @@ function OreHistoryModal({ history, onClose, onClear }) {
             <button onClick={onClose} style={{background:'none',border:'1px solid var(--border-subtle)',borderRadius:5,color:'var(--text-secondary)',cursor:'pointer',padding:'4px 8px'}}><X size={13}/></button>
           </div>
         </div>
+        <div style={{marginBottom:10,padding:'8px 10px',borderRadius:7,background:audit.consistent?'rgba(52,211,153,0.06)':'rgba(251,191,36,0.07)',border:`1px solid ${audit.consistent?'rgba(52,211,153,0.2)':'rgba(251,191,36,0.28)'}`,fontSize:10,color:'var(--text-secondary)'}}>
+          <strong style={{color:audit.consistent?'var(--accent-green)':'var(--accent-gold)'}}>{audit.consistent ? '✓ Auditoria consistente' : '⚠ Auditoria requer conferência'}</strong>
+          <span> · {audit.checkedEntries} entradas atuais comparadas com {audit.historyRecords} registros.</span>
+          {!audit.consistent && <span> {audit.discrepancies.length} divergência(s) de saldo e {audit.missingHistoryEntries.length} entrada(s) sem histórico rastreável.</span>}
+        </div>
+        {!audit.consistent && <div style={{marginBottom:10,padding:'7px 10px',background:'rgba(251,113,133,0.045)',border:'1px solid rgba(251,113,133,0.18)',borderRadius:6,fontSize:10,color:'var(--text-muted)'}}>A auditoria é apenas diagnóstica. Nenhum valor será corrigido ou apagado automaticamente.</div>}
         <div style={{overflowY:'auto',border:'1px solid var(--border-subtle)',borderRadius:8}}>
           {!history.length ? <div style={{padding:35,textAlign:'center',color:'var(--text-muted)',fontSize:12}}>Nenhuma movimentação registrada.</div> : history.map(record => (
             <div key={record.id} style={{padding:'10px 12px',borderBottom:'1px solid var(--border-subtle)',fontSize:11}}>
@@ -976,7 +983,7 @@ export default function OreVaultPage() {
       {/* Modal de imagem exportada */}
       {exportDataUrl && <ImageExportModal dataUrl={exportDataUrl} onClose={()=>setExportDataUrl(null)}/>}
 
-      {showHistory && <OreHistoryModal history={history} onClose={()=>setShowHistory(false)} onClear={handleClearHistory}/>}
+      {showHistory && <OreHistoryModal history={history} vault={vault} onClose={()=>setShowHistory(false)} onClear={handleClearHistory}/>}
 
       {/* Header */}
       <div className="page-header">

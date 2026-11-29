@@ -56,6 +56,41 @@ export function loadVaultHistory() {
   return Array.isArray(value) ? value : [];
 }
 
+// Confere o saldo atual contra o último estado conhecido no histórico.
+// É somente leitura: não corrige nem altera automaticamente nenhum registro.
+export function auditVaultHistory(vault = loadVault(), history = loadVaultHistory()) {
+  const currentEntries = Array.isArray(vault?.entries) ? vault.entries : [];
+  const latestByEntry = new Map();
+  (Array.isArray(history) ? history : []).forEach(record => {
+    (record.changes || []).forEach(change => {
+      const id = String(change.entry_id ?? '');
+      if (id && !latestByEntry.has(id)) latestByEntry.set(id, { ...change, record });
+    });
+  });
+  const discrepancies = [];
+  const missingHistoryEntries = [];
+  currentEntries.forEach(entry => {
+    const latest = latestByEntry.get(String(entry.id));
+    if (!latest) {
+      missingHistoryEntries.push(entry);
+      return;
+    }
+    const quantityMismatch = Math.abs((Number(latest.quantity_after) || 0) - (Number(entry.quantity) || 0)) > 1e-9;
+    const unitMismatch = String(latest.unit_after || '') !== String(entry.unit || '');
+    const locationMismatch = String(latest.location_after || '') !== String(entry.location || '');
+    if (quantityMismatch || unitMismatch || locationMismatch) {
+      discrepancies.push({ entry, latest, quantityMismatch, unitMismatch, locationMismatch });
+    }
+  });
+  return {
+    checkedEntries: currentEntries.length,
+    historyRecords: Array.isArray(history) ? history.length : 0,
+    discrepancies,
+    missingHistoryEntries,
+    consistent: discrepancies.length === 0 && missingHistoryEntries.length === 0,
+  };
+}
+
 export function clearVaultHistory() {
   const saved = writeJson(ORE_VAULT_HISTORY_KEY, []);
   if (saved) dispatchStorageEvent(ORE_VAULT_HISTORY_UPDATED_EVENT, { history: [] });

@@ -8,6 +8,7 @@ import {
   getWikeloScripRequirement,
   scanWikeloItem,
   scanWikeloMissions,
+  updateWikeloCollected,
 } from './wikeloInventory';
 
 describe('escaneamento e entrega de itens do Wikelo', () => {
@@ -33,6 +34,17 @@ describe('escaneamento e entrega de itens do Wikelo', () => {
     expect(item.collected).toBe(5);
     expect(item.from_inventory).toBe(2);
     expect(item.inventory_available).toBe(2);
+  });
+
+  test('não restaura automaticamente quantidade do Inventário removida manualmente', () => {
+    const afterRemoval = updateWikeloCollected({
+      id: 'item-1', name: 'Iron', needed: 5, collected: 5, from_inventory: 5,
+    }, 2);
+    expect(afterRemoval).toMatchObject({ collected: 2, from_inventory: 2, inventory_manual_override: true });
+
+    const rescanned = scanWikeloItem(afterRemoval, [{ id: 1, name: 'Iron', quantity: 5 }]);
+    expect(rescanned.collected).toBe(2);
+    expect(rescanned.from_inventory).toBe(2);
   });
 
   test('distribui o mesmo estoque entre várias missões sem reutilizar a mesma unidade', () => {

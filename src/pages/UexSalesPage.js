@@ -1021,8 +1021,8 @@ function CatalogItemCard({ item, sales, itemSales: indexedItemSales, inventorySu
           <div style={{ fontFamily:'Michroma,sans-serif', fontSize:15, fontWeight:800, color:'var(--accent-gold)' }}>{ptMoney(item.price)} <span style={{ fontSize:10, color:'var(--text-muted)' }}>aUEC</span></div>
           <div style={{ display:'flex', gap:8, justifyContent:'flex-end', fontSize:10, color:'var(--text-muted)', marginTop:2 }}>
             <span>Listado: {qtyListed}</span>
-            <span style={{ color: inventorySummary.isLinked ? 'var(--accent-green)' : inventorySummary.hasMatch ? 'var(--accent-gold)' : 'var(--accent-red)' }}>
-              Estoque: {inventorySummary.isLinked ? displayedInternalStock : inventorySummary.hasMatch ? 'não vinculado' : 'desconhecido'}
+                    <span style={{ color: inventorySummary.isLinked ? 'var(--accent-green)' : inventorySummary.hasMatch ? 'var(--accent-gold)' : 'var(--accent-red)' }}>
+              Estoque: {inventorySummary.isLinked ? displayedInternalStock : Number(item.internal_stock) || 0}
               {inventorySummary.isLinked && inventorySummary.reservedQuantity > 0 && <span style={{ color:'var(--accent-gold)' }}> · {inventorySummary.reservedQuantity} reservado</span>}
             </span>
           </div>
@@ -1101,8 +1101,8 @@ function CatalogItemCard({ item, sales, itemSales: indexedItemSales, inventorySu
                   </>
                 ) : (
                   <div style={{ fontSize:11, color:inventorySummary.hasMatch ? 'var(--accent-gold)' : 'var(--accent-red)', lineHeight:1.45 }}>
-                    <strong>{inventorySummary.hasMatch ? 'Estoque não vinculado' : 'Estoque desconhecido'}</strong>
-                    <div>{inventorySummary.hasMatch ? 'O item existe no inventário, mas nenhum local foi selecionado.' : 'Cadastre este item no Inventário de Itens para descobrir a quantidade disponível.'}</div>
+                    <strong>Estoque manual: {Number(item.internal_stock) || 0}</strong>
+                    <div>{inventorySummary.hasMatch ? 'O item existe no Inventário, mas nenhum local foi selecionado. O valor manual é usado até você vincular um local.' : 'Informe manualmente a quantidade ou cadastre este item no Inventário de Itens.'}</div>
                   </div>
                 )}
                 <div style={{ display:'flex', alignItems:'center', gap:6, marginTop:8, flexWrap:'wrap' }}>
@@ -2201,12 +2201,12 @@ export default function UexSalesPage({ armorSets = [], onConsumeArmorStock, onCo
   // ── Ações ──
   function handleEditStock(itemId, fields) {
     // fields pode ser número (só internal_stock) ou objeto { internal_stock, in_stock }
-    const updated = catalog.map(i => {
-      if (i.id !== itemId) return i;
+    const updated = catalogRef.current.map(i => {
+      if (String(i.id) !== String(itemId)) return i;
       const patch = typeof fields === 'number'
         ? { internal_stock: fields }
         : fields;
-      const newInStock = patch.in_stock !== undefined ? patch.in_stock : i.in_stock;
+      const newInStock = patch.in_stock !== undefined ? Number(patch.in_stock) || 0 : Number(i.in_stock) || 0;
       return { ...i, ...patch, is_sold_out: newInStock <= 0 ? 1 : 0 };
     });
     refreshCatalog(updated);
@@ -2276,7 +2276,20 @@ export default function UexSalesPage({ armorSets = [], onConsumeArmorStock, onCo
     if (sale.type === 'sold' && target) {
       const binding = target.vault_binding;
       const armorConsumption = await consumeBoundArmor(target, sale.qty);
-      const inventoryConsumption = await consumeBoundInventory(target, sale.qty);
+      let inventoryConsumption = await consumeBoundInventory(target, sale.qty);
+      const inventoryBinding = getInventoryBinding(target);
+      if (!inventoryBinding.locationKeys.length && !inventoryBinding.armorPieceIds.length && !inventoryBinding.armorSetIds.length) {
+        const manualBefore = Math.max(0, Number(target.internal_stock) || 0);
+        const manualConsumed = Math.min(manualBefore, Math.max(0, Number(sale.qty) || 0));
+        if (manualConsumed > 0) {
+          inventoryConsumption = {
+            success: true,
+            consumed: manualConsumed,
+            status: 'consumed',
+            message: `${manualConsumed} unidade(s) descontada(s) do estoque manual.`,
+          };
+        }
+      }
       if (!armorConsumption.success) {
         setSyncMsg(`⚠ Venda registrada sem baixa da armadura: ${armorConsumption.message || 'estoque insuficiente.'}`);
       }
@@ -2285,7 +2298,14 @@ export default function UexSalesPage({ armorSets = [], onConsumeArmorStock, onCo
       const vaultConsumption = binding?.entryIds?.length ? consumeVaultEntries(binding.entryIds, boxQuantity * sale.qty, boxUnit) : { success:true, consumed:false };
       nextSale = { ...sale, armor_consumption_status: armorConsumption.success ? (armorConsumption.consumed ? 'consumed' : 'not_bound') : 'failed', armor_consumed_at: armorConsumption.consumed ? new Date().toISOString() : null, armor_consumption_message: armorConsumption.message || '', inventory_consumption_status: inventoryConsumption.success ? (inventoryConsumption.consumed ? 'consumed' : 'not_bound') : 'failed', inventory_consumed_at: inventoryConsumption.consumed ? new Date().toISOString() : null, inventory_consumption_message: inventoryConsumption.message || '', vault_consumption_status: vaultConsumption.success ? 'consumed' : 'failed', vault_consumed_at: vaultConsumption.success ? new Date().toISOString() : null, vault_consumption_message: vaultConsumption.message || '', vault_box_quantity:boxQuantity, vault_box_unit:boxUnit, vault_quality:binding?.quality || '' };
       const nextStock = Math.max(0, (Number(target.in_stock) || 0) - sale.qty);
-      updatedCatalog = updatedCatalog.map(item => String(item.id) === String(target.id) ? { ...item, in_stock:nextStock, is_sold_out:nextStock <= 0 ? 1 : 0, last_sale_at:new Date().toISOString() } : item);
+      updatedCatalog = updatedCatalog.map(item => {
+        if (String(item.id) !== String(target.id)) return item;
+        const hasRealInventoryBinding = getInventoryBinding(item).locationKeys.length > 0;
+        const manualStock = hasRealInventoryBinding
+          ? item.internal_stock
+          : Math.max(0, (Number(item.internal_stock) || 0) - Math.min(Number(sale.qty) || 0, Number(item.internal_stock) || 0));
+        return { ...item, internal_stock: manualStock, in_stock:nextStock, is_sold_out:nextStock <= 0 ? 1 : 0, last_sale_at:new Date().toISOString() };
+      });
       refreshCatalog(updatedCatalog);
     }
     refreshSales([nextSale, ...sales]);
