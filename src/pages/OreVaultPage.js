@@ -635,11 +635,13 @@ async function generateVaultImage(summary) {
       ctx.textAlign = 'left';
       ctx.fillStyle = '#e8f0ff';
       ctx.font = '600 14px Exo 2, sans-serif';
-      ctx.fillText(it.name, PAD+16, y+7);
+      ctx.fillText(it.displayName || it.name, PAD+16, y+7);
       ctx.fillStyle = '#3d5070';
       ctx.font = '400 10px Exo 2, sans-serif';
       let sub = `${it.entries} entrada${it.entries!==1?'s':''}`;
       if (it.refined>0) sub += ` · ${it.refined} refinada${it.refined!==1?'s':''}`;
+      if (it.quality) sub += ` · qualidade: ${it.quality}`;
+      if (it.location) sub += ` · ${it.location}`;
       ctx.fillText(sub, PAD+16, y+23);
 
       ctx.textAlign = 'right';
@@ -664,6 +666,39 @@ async function generateVaultImage(summary) {
   ctx.fillText('Gerado por Companheiro Emoto — Star Citizen Companion App', PAD, y);
 
   return canvas.toDataURL('image/png');
+}
+
+function ImageOptionsModal({ entries, onClose, onGenerate }) {
+  const oreNames = [...new Set(entries.map(entry => entry.ore_name).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const [oreName, setOreName] = useState(oreNames[0] || '');
+  const qualityOptions = useMemo(() => [...new Set(entries.filter(entry => !oreName || entry.ore_name === oreName).map(entry => String(entry.quality || '—')))].sort((a, b) => a.localeCompare(b, 'pt-BR')), [entries, oreName]);
+  const [selectedQualities, setSelectedQualities] = useState(() => new Set(qualityOptions));
+
+  useEffect(() => setSelectedQualities(new Set(qualityOptions)), [qualityOptions.join('|')]);
+
+  function toggleQuality(quality) {
+    setSelectedQualities(previous => {
+      const next = new Set(previous);
+      if (next.has(quality)) next.delete(quality); else next.add(quality);
+      return next;
+    });
+  }
+
+  const matchingCount = entries.filter(entry => (!oreName || entry.ore_name === oreName) && selectedQualities.has(String(entry.quality || '—'))).length;
+
+  return (
+    <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.82)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1000,padding:20}}>
+      <div style={{background:'var(--bg-card)',border:'1px solid var(--border-normal)',borderRadius:12,padding:20,maxWidth:560,width:'100%',maxHeight:'90vh',overflowY:'auto',boxShadow:'0 20px 60px rgba(0,0,0,0.7)'}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}><div style={{fontFamily:'Michroma,sans-serif',fontSize:13,fontWeight:700,color:'var(--accent-gold)',display:'flex',alignItems:'center',gap:7}}><Camera size={15}/> GERAR IMAGEM SELETIVA</div><button onClick={onClose} style={{background:'none',border:'1px solid var(--border-subtle)',borderRadius:5,color:'var(--text-secondary)',cursor:'pointer',padding:'4px 8px'}}><X size={13}/></button></div>
+        <div style={{fontSize:11,color:'var(--text-muted)',lineHeight:1.5,marginBottom:14}}>Escolha um minério e marque as qualidades que devem aparecer. Cada lote exibirá quantidade, unidade, local e qualidade.</div>
+        <label style={{display:'block',fontSize:10,fontWeight:800,color:'var(--text-muted)',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:5}}>Minério</label>
+        <select value={oreName} onChange={event => setOreName(event.target.value)} style={{width:'100%',padding:'8px 10px',background:'var(--bg-base)',border:'1px solid var(--border-subtle)',borderRadius:6,color:'var(--text-primary)',fontFamily:'"Exo 2",sans-serif',fontSize:13,marginBottom:14}}>{oreNames.map(name => <option key={name} value={name}>{name}</option>)}</select>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:7}}><label style={{fontSize:10,fontWeight:800,color:'var(--text-muted)',textTransform:'uppercase',letterSpacing:'.08em'}}>Qualidades incluídas</label><div style={{display:'flex',gap:5}}><button type="button" onClick={() => setSelectedQualities(new Set(qualityOptions))} style={{padding:'4px 7px',background:'rgba(56,189,248,.08)',border:'1px solid rgba(56,189,248,.25)',borderRadius:4,color:'var(--accent-primary)',fontSize:9,cursor:'pointer'}}>Todas</button><button type="button" onClick={() => setSelectedQualities(new Set())} style={{padding:'4px 7px',background:'transparent',border:'1px solid var(--border-subtle)',borderRadius:4,color:'var(--text-muted)',fontSize:9,cursor:'pointer'}}>Nenhuma</button></div></div>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:6,marginBottom:16}}>{qualityOptions.map(quality => <label key={quality} style={{display:'flex',alignItems:'center',gap:7,padding:'8px 9px',background:selectedQualities.has(quality)?'rgba(251,191,36,.1)':'rgba(255,255,255,.025)',border:`1px solid ${selectedQualities.has(quality)?'rgba(251,191,36,.35)':'var(--border-subtle)'}`,borderRadius:6,color:selectedQualities.has(quality)?'var(--accent-gold)':'var(--text-muted)',fontSize:11,cursor:'pointer'}}><input type="checkbox" checked={selectedQualities.has(quality)} onChange={() => toggleQuality(quality)} />★ {quality}</label>)}</div>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8}}><span style={{fontSize:10,color:'var(--text-muted)'}}>{matchingCount} lote(s) serão incluídos</span><button type="button" disabled={!matchingCount} onClick={() => onGenerate({ oreName, qualities: [...selectedQualities] })} style={{display:'flex',alignItems:'center',gap:6,padding:'9px 14px',background:'rgba(255,200,0,.1)',border:'1px solid rgba(255,200,0,.35)',borderRadius:6,color:'var(--accent-gold)',fontWeight:800,fontSize:11,cursor:matchingCount?'pointer':'not-allowed',opacity:matchingCount?1:.5}}><Camera size={13}/> Gerar PNG</button></div>
+      </div>
+    </div>
+  );
 }
 
 // ── Modal de exportação de imagem ─────────────────────────────────────────────
@@ -769,7 +804,9 @@ export default function OreVaultPage() {
   const [dupData,     setDupData]     = useState(null); // { existing, newEntry }
   // Exportar imagem
   const [exportDataUrl, setExportDataUrl] = useState(null);
+  const [showImageOptions, setShowImageOptions] = useState(false);
   const [generatingImg, setGeneratingImg] = useState(false);
+  const [activeTab, setActiveTab] = useState('estoque');
   const [history, setHistory] = useState(() => loadVaultHistory());
   const [showHistory, setShowHistory] = useState(false);
   const [locationsVersion, setLocationsVersion] = useState(0);
@@ -894,11 +931,23 @@ export default function OreVaultPage() {
     window.alert(`Wipe concluído. ${result.removed} entrada(s) foram removida(s) do Baú de Minério.`);
   }
 
-  async function handleGenerateImage() {
+  async function handleGenerateImage({ oreName, qualities } = {}) {
     setGeneratingImg(true);
     try {
-      const dataUrl = await generateVaultImage(summary);
+      const selectedEntries = (vault.entries || []).filter(entry => (!oreName || entry.ore_name === oreName) && (!qualities?.length || qualities.includes(String(entry.quality || '—'))));
+      const imageRows = selectedEntries.map(entry => ({
+        name: entry.ore_name,
+        displayName: entry.ore_name,
+        total: Number(entry.quantity) || 0,
+        unit: normalizeCargoUnit(entry.unit || 'un'),
+        entries: 1,
+        refined: entry.refined ? 1 : 0,
+        quality: entry.quality || '—',
+        location: entry.location || 'Local não informado',
+      }));
+      const dataUrl = await generateVaultImage(imageRows);
       setExportDataUrl(dataUrl);
+      setShowImageOptions(false);
     } catch (e) {
       console.error(e);
       alert('Erro ao gerar imagem: ' + e.message);
@@ -983,6 +1032,8 @@ export default function OreVaultPage() {
       {/* Modal de imagem exportada */}
       {exportDataUrl && <ImageExportModal dataUrl={exportDataUrl} onClose={()=>setExportDataUrl(null)}/>}
 
+      {showImageOptions && <ImageOptionsModal entries={vault.entries || []} onClose={()=>setShowImageOptions(false)} onGenerate={handleGenerateImage}/>}
+
       {showHistory && <OreHistoryModal history={history} vault={vault} onClose={()=>setShowHistory(false)} onClear={handleClearHistory}/>}
 
       {/* Header */}
@@ -999,7 +1050,7 @@ export default function OreVaultPage() {
           <button onClick={()=>setShowHistory(true)} style={{display:'flex',alignItems:'center',gap:7,padding:'9px 12px',background:'rgba(167,139,250,0.08)',border:'1px solid rgba(167,139,250,0.3)',borderRadius:7,color:'#c4b5fd',fontFamily:'"Exo 2",sans-serif',fontSize:11,fontWeight:700,textTransform:'uppercase',cursor:'pointer'}}>
             <History size={14}/> Histórico{history.length ? ` (${history.length})` : ''}
           </button>
-          <button onClick={handleGenerateImage} disabled={totalEntries===0||generatingImg} style={{display:'flex',alignItems:'center',gap:7,padding:'9px 16px',background:'rgba(56,189,248,0.08)',border:'1px solid rgba(56,189,248,0.3)',borderRadius:7,color:'var(--accent-primary)',fontFamily:'"Exo 2",sans-serif',fontSize:12,fontWeight:700,textTransform:'uppercase',cursor:totalEntries===0?'not-allowed':'pointer',opacity:totalEntries===0?0.5:1}}>
+          <button onClick={()=>setShowImageOptions(true)} disabled={totalEntries===0||generatingImg} style={{display:'flex',alignItems:'center',gap:7,padding:'9px 16px',background:'rgba(56,189,248,0.08)',border:'1px solid rgba(56,189,248,0.3)',borderRadius:7,color:'var(--accent-primary)',fontFamily:'"Exo 2",sans-serif',fontSize:12,fontWeight:700,textTransform:'uppercase',cursor:totalEntries===0?'not-allowed':'pointer',opacity:totalEntries===0?0.5:1}}>
             {generatingImg ? <><RefreshCw size={14} style={{animation:'spin 1s linear infinite'}}/> Gerando...</> : <><Camera size={14}/> Gerar Imagem</>}
           </button>
           <button onClick={handleWipeVault} disabled={totalEntries === 0} data-help="Apaga todas as entradas do Baú de Minério depois de uma confirmação. Use quando ocorrer um wipe no jogo." style={{display:'flex',alignItems:'center',gap:7,padding:'9px 12px',background:totalEntries?'rgba(251,113,133,0.08)':'transparent',border:'1px solid rgba(251,113,133,0.28)',borderRadius:7,color:'var(--accent-red)',fontFamily:'"Exo 2",sans-serif',fontSize:11,fontWeight:800,textTransform:'uppercase',cursor:totalEntries?'pointer':'not-allowed',opacity:totalEntries?1:0.5}}>
@@ -1022,6 +1073,11 @@ export default function OreVaultPage() {
         <button type="button" onClick={() => setShowOreVaultDefault(value => !value)} className="ore-vault-default-toggle"><MapPin size={12}/>{oreVaultDefaultDestination ? 'Alterar padrão do Baú' : 'Definir padrão do Baú'}</button>
         {oreVaultDefaultDestination && <button type="button" onClick={() => handleOreVaultDefaultChange('')} className="ore-vault-default-clear"><X size={12}/> Limpar</button>}
         {showOreVaultDefault && <select className="filter-select ore-vault-default-select" value={oreVaultDefaultDestination?.key || ''} onChange={event => handleOreVaultDefaultChange(event.target.value)}><option value="">Sem local padrão</option>{transferDestinations.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}</select>}
+      </div>
+
+      <div style={{display:'flex',gap:4,padding:'8px 16px 0',background:'var(--bg-base)',borderBottom:'1px solid var(--border-subtle)',flexShrink:0}}>
+        <button type="button" onClick={() => setActiveTab('estoque')} style={{padding:'9px 14px',border:'1px solid var(--border-subtle)',borderBottom:activeTab==='estoque'?'2px solid var(--accent-primary)':'1px solid var(--border-subtle)',borderRadius:'7px 7px 0 0',background:activeTab==='estoque'?'rgba(56,189,248,.08)':'transparent',color:activeTab==='estoque'?'var(--accent-primary)':'var(--text-muted)',fontFamily:'"Exo 2",sans-serif',fontSize:11,fontWeight:800,textTransform:'uppercase',cursor:'pointer'}}>Estoque atual</button>
+        <button type="button" onClick={() => setActiveTab('qualidades')} style={{padding:'9px 14px',border:'1px solid var(--border-subtle)',borderBottom:activeTab==='qualidades'?'2px solid var(--accent-gold)':'1px solid var(--border-subtle)',borderRadius:'7px 7px 0 0',background:activeTab==='qualidades'?'rgba(251,191,36,.08)':'transparent',color:activeTab==='qualidades'?'var(--accent-gold)':'var(--text-muted)',fontFamily:'"Exo 2",sans-serif',fontSize:11,fontWeight:800,textTransform:'uppercase',cursor:'pointer'}}>Lotes por qualidade</button>
       </div>
 
       <div style={{flex:1,display:'grid',gridTemplateColumns:'240px 1fr',overflow:'hidden'}}>
@@ -1080,7 +1136,7 @@ export default function OreVaultPage() {
             <OreForm initial={editEntry} preselectedOre={preOre} locationsVersion={locationsVersion} defaultDestination={editEntry ? null : oreVaultDefaultDestination} onSave={handleSave} onCancel={()=>{setShowForm(false);setEditEntry(null);setPreOre(null);}}/>
           )}
 
-          <VaultQualitySummary entries={vault.entries || []} />
+          {activeTab === 'qualidades' && <VaultQualitySummary entries={vault.entries || []} />}
 
           {/* Breadcrumb */}
           <div style={{display:'flex',alignItems:'center',gap:6,marginBottom:14,flexWrap:'wrap'}}>

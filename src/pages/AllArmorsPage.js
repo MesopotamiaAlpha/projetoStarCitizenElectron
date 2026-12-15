@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Search, Shield, ChevronDown, ChevronUp } from 'lucide-react';
 import ArmorSetModal from '../components/ArmorSetModal';
+import { getArmorDisplayGroupIdentity, getArmorDisplayGroupLabel } from '../data/armorDedup';
 
 const TYPE_LABELS = { Light:'Leve', Médio:'Médio', Heavy:'Pesado', Special:'Especial' };
 const SORT_OPTIONS = [
@@ -50,7 +51,7 @@ function ArmorBaseGroupCard({ group, onSelect, onTogglePiece, onUpdatePieceQuant
   );
 }
 
-export default function TodosArmorsPage({ sets, onTogglePiece, onTogglePieceWishlist, onUpdatePieceNotes, onUpdatePieceQuantity }) {
+export default function TodosArmorsPage({ sets, onTogglePiece, onTogglePieceWishlist, onUpdatePieceNotes, onUpdatePieceQuantity, onEditArmorSet }) {
   const [search,       setSearch]       = useState('');
   const [typeFilter,   setTipoFilter]   = useState('all');
   const [rarityFilter, setRaridadeFilter] = useState('all');
@@ -110,8 +111,8 @@ export default function TodosArmorsPage({ sets, onTogglePiece, onTogglePieceWish
     if (!groupByBase) return filtered.map(set => ({ key: String(set.id), baseName: set.base_name, variants: [set], grouped: false }));
     const map = new Map();
     for (const set of filtered) {
-      const key = `${String(set.base_name || 'Sem base').trim()}||${String(set.type || 'Médio').trim()}||${String(set.manufacturer || '').trim()}`;
-      const group = map.get(key) || { key, baseName: set.base_name || 'Sem base', manufacturer: set.manufacturer, type: set.type, typeLabel: TYPE_LABELS[set.type] || set.type, variants: [] };
+      const key = `${getArmorDisplayGroupIdentity(set)}||${String(set.type || 'Médio').trim()}||${String(set.manufacturer || '').trim()}`;
+      const group = map.get(key) || { key, baseName: getArmorDisplayGroupLabel(set), manufacturer: set.manufacturer, type: set.type, typeLabel: TYPE_LABELS[set.type] || set.type, variants: [] };
       group.variants.push(set);
       map.set(key, group);
     }
@@ -229,6 +230,7 @@ export default function TodosArmorsPage({ sets, onTogglePiece, onTogglePieceWish
           onTogglePieceWishlist={onTogglePieceWishlist}
           onUpdatePieceNotes={onUpdatePieceNotes}
           onUpdatePieceQuantity={onUpdatePieceQuantity}
+          onEdit={onEditArmorSet}
         />
       )}
     </div>

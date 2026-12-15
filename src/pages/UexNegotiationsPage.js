@@ -3,6 +3,7 @@ import { BellRing, ClipboardCheck, Copy, MessageSquare, RefreshCw, ArrowLeft, Ex
 import {
   loadToken, loadUsername, fetchNegotiations, fetchNegotiationMessages, sendNegotiationMessage,
   getNegotiationMessageSender, isOwnNegotiationMessage,
+  getNegotiationDirection, getNegotiationDirectionLabel,
   translatePortugueseToEnglish, translateEnglishToPortuguese,
 } from '../data/uexNegotiations';
 import {
@@ -39,6 +40,7 @@ async function copyTextToClipboard(text) {
 }
 
 const CHAT_POLL_INTERVAL_MS = 5000;
+const NEGOTIATION_LIST_POLL_INTERVAL_MS = 15000;
 const CHAT_BOTTOM_THRESHOLD_PX = 36;
 const UEX_TEXTS_KEY = 'sc_uex_texts_v1';
 
@@ -119,7 +121,7 @@ function negotiationColor(negotiation) {
 }
 
 function negotiationCounterparty(negotiation) {
-  const isMyListing = Number(negotiation.is_listing_advertiser) === 1 || negotiation.is_listing_advertiser === true;
+  const isMyListing = getNegotiationDirection(negotiation) === 'selling';
   return {
     name: (isMyListing ? negotiation.client_username : negotiation.advertiser_username) || 'Usuário UEX',
     role: isMyListing ? 'Comprador' : 'Vendedor',
@@ -743,20 +745,32 @@ export default function UexNegotiationsPage({ targetNegotiationHash = '', onTarg
   const [error, setError]               = useState('');
   const [selected, setSelected]         = useState(null);
   const [chatReadStateVersion, setChatReadStateVersion] = useState(0);
+  const [directionFilter, setDirectionFilter] = useState('all');
+  const listRequestRef = React.useRef(false);
   const hasToken = !!loadToken();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ silent = false } = {}) => {
     if (!hasToken) return;
-    setLoading(true); setError('');
+    if (listRequestRef.current) return;
+    listRequestRef.current = true;
+    if (!silent) { setLoading(true); setError(''); }
     try {
       const data = await fetchNegotiations();
       data.sort((a, b) => (b.date_modified || 0) - (a.date_modified || 0));
       setNegotiations(data);
-    } catch (e) { setError(e.message); }
-    finally { setLoading(false); }
+      setSelected(current => {
+        if (!current) return current;
+        return data.find(item => String(item.hash || item.id || '') === String(current.hash || current.id || '')) || current;
+      });
+    } catch (e) { if (!silent) setError(e.message); }
+    finally { listRequestRef.current = false; if (!silent) setLoading(false); }
   }, [hasToken]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(() => load({ silent: true }), NEGOTIATION_LIST_POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [load]);
 
   useEffect(() => {
     const refreshReadState = () => setChatReadStateVersion(version => version + 1);
@@ -775,9 +789,12 @@ export default function UexNegotiationsPage({ targetNegotiationHash = '', onTarg
   }, []);
 
   const filteredNegotiations = useMemo(() => {
-    if (statusFilter === 'all') return negotiations;
-    return negotiations.filter(negotiation => getNegotiationListStatus(negotiation) === statusFilter);
-  }, [negotiations, statusFilter, getNegotiationListStatus]);
+    return negotiations.filter(negotiation => {
+      const matchesStatus = statusFilter === 'all' || getNegotiationListStatus(negotiation) === statusFilter;
+      const matchesDirection = directionFilter === 'all' || getNegotiationDirection(negotiation) === directionFilter;
+      return matchesStatus && matchesDirection;
+    });
+  }, [negotiations, statusFilter, directionFilter, getNegotiationListStatus]);
 
   const readState = useMemo(() => loadUexChatReadState(), [chatReadStateVersion]);
   const unreadNegotiations = useMemo(() => negotiations.filter(negotiation => isUexChatUnread(negotiation, readState)), [negotiations, readState]);
@@ -788,6 +805,11 @@ export default function UexNegotiationsPage({ targetNegotiationHash = '', onTarg
     counts.all += 1;
     return counts;
   }, { all: 0, active: 0, closed: 0, success: 0, failed: 0 }), [negotiations, getNegotiationListStatus]);
+
+  const directionCounts = useMemo(() => negotiations.reduce((counts, negotiation) => {
+    counts[getNegotiationDirection(negotiation)] += 1;
+    return counts;
+  }, { selling: 0, buying: 0 }), [negotiations]);
 
   useEffect(() => {
     const target = String(targetNegotiationHash || '').trim();
@@ -848,6 +870,11 @@ export default function UexNegotiationsPage({ targetNegotiationHash = '', onTarg
               <option value="failed">Sem acordo / sem sucesso ({statusCounts.failed || 0})</option>
               <option value="all">Todas ({statusCounts.all || 0})</option>
             </select>
+            <select value={directionFilter} onChange={event => setDirectionFilter(event.target.value)} aria-label="Filtrar por compra ou venda" style={{ padding: '7px 28px 7px 9px', background: 'var(--bg-base)', border: '1px solid var(--border-subtle)', borderRadius: 6, color: 'var(--text-primary)', fontFamily: '"Exo 2",sans-serif', fontSize: 11, fontWeight: 700, outline: 'none' }}>
+              <option value="all">Compras e vendas ({negotiations.length})</option>
+              <option value="selling">Minhas vendas ({directionCounts.selling})</option>
+              <option value="buying">Minhas compras ({directionCounts.buying})</option>
+            </select>
             <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Negociações antigas ficam ocultas por padrão.</span>
           </div>
         )}
@@ -892,6 +919,7 @@ export default function UexNegotiationsPage({ targetNegotiationHash = '', onTarg
                   <div style={{ flex:1, minWidth:0 }}>
                     <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:5, minWidth:0 }}>
                       <div style={{ flex:1, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', fontSize:13, fontWeight:unread ? 900 : 800, color:'var(--text-primary)' }}>{n.listing_title || 'Item sem título'}</div>
+                      <span title={getNegotiationDirectionLabel(n)} style={{ flexShrink:0, padding:'3px 7px', borderRadius:10, background:getNegotiationDirection(n)==='selling'?'rgba(52,211,153,0.13)':'rgba(56,189,248,0.13)', border:`1px solid ${getNegotiationDirection(n)==='selling'?'rgba(52,211,153,0.35)':'rgba(56,189,248,0.35)'}`, color:getNegotiationDirection(n)==='selling'?'var(--accent-green)':'var(--accent-primary)', fontSize:8, fontWeight:900, textTransform:'uppercase' }}>{getNegotiationDirectionLabel(n)}</span>
                       {unread && <span title="Mensagem nova não visualizada" style={{ flexShrink:0, display:'inline-flex', alignItems:'center', gap:4, padding:'3px 7px', borderRadius:10, background:'rgba(251,191,36,0.14)', border:'1px solid rgba(251,191,36,0.4)', color:'var(--accent-gold)', fontSize:8, fontWeight:900, textTransform:'uppercase', letterSpacing:'0.04em' }}><BellRing size={10}/> Nova</span>}
                       <span style={{ flexShrink:0, padding:'2px 7px', borderRadius:10, background:isLocallyClosed?(localClosure?.status==='success'?'rgba(52,211,153,0.12)':'rgba(251,113,133,0.1)'):'rgba(52,211,153,0.1)', border:`1px solid ${isLocallyClosed?(localClosure?.status==='success'?'rgba(52,211,153,0.3)':'rgba(251,113,133,0.25)'):'rgba(52,211,153,0.25)'}`, color:isLocallyClosed?(localClosure?.status==='success'?'var(--accent-green)':'var(--accent-red)'):'var(--accent-green)', fontSize:9, fontWeight:800, textTransform:'uppercase' }}>
                         {localClosure?.status==='success' ? 'Concluída' : localClosure?.status==='failed' ? 'Sem sucesso' : apiClosedAt ? 'Encerrada' : 'Ativa'}

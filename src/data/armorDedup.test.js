@@ -1,4 +1,4 @@
-import { getArmorIdentity, getDuplicateArmorGroups } from './armorDedup';
+import { getArmorIdentity, getDuplicateArmorGroups, getArmorDisplayGroupIdentity, getArmorDisplayGroupLabel } from './armorDedup';
 
 describe('identidade e duplicidades de armaduras', () => {
   test('canonicaliza variante embutida no nome da base', () => {
@@ -21,5 +21,20 @@ describe('identidade e duplicidades de armaduras', () => {
       { id: 2, base_name: 'Novikov', variant_name: 'Crush' },
     ]);
     expect(groups).toHaveLength(0);
+  });
+
+  test('agrupa peças ADP da mesma cor em um único conjunto visual', () => {
+    const pieces = [
+      { base_name: 'ADP Core Violet', variant_name: 'Base' },
+      { base_name: 'ADP Arms Violet', variant_name: 'Base' },
+      { base_name: 'ADP Legs Violet', variant_name: 'Base' },
+    ];
+    expect(new Set(pieces.map(getArmorDisplayGroupIdentity)).size).toBe(1);
+    expect(getArmorDisplayGroupLabel(pieces[0])).toBe('ADP Violet');
+  });
+
+  test('não mistura cores diferentes no agrupamento visual', () => {
+    expect(getArmorDisplayGroupIdentity({ base_name: 'ADP Core Violet' }))
+      .not.toBe(getArmorDisplayGroupIdentity({ base_name: 'ADP Core Red' }));
   });
 });

@@ -86,6 +86,26 @@ export function isOwnNegotiationMessage(message, currentUsername = '', negotiati
   return Boolean(currentParticipant) && sender === normalizeUexUsername(currentParticipant);
 }
 
+/** A conta autenticada é o anunciante quando está vendendo e o cliente quando está comprando. */
+export function getNegotiationDirection(negotiation) {
+  const flag = negotiation?.is_listing_advertiser;
+  return Number(flag) === 1 || flag === true || String(flag || '').toLowerCase() === 'true'
+    ? 'selling'
+    : 'buying';
+}
+
+export function getNegotiationDirectionLabel(negotiation) {
+  return getNegotiationDirection(negotiation) === 'selling' ? 'Venda' : 'Compra';
+}
+
+function activityTimestampMs(negotiation) {
+  const value = [negotiation?.date_modified, negotiation?.updated_at, negotiation?.date_added]
+    .map(Number)
+    .find(candidate => Number.isFinite(candidate) && candidate > 0);
+  if (!value) return 0;
+  return value > 1e12 ? value : value * 1000;
+}
+
 function notificationMessageText(value) {
   const normalized = normalizedText(value);
   // Algumas notificações vêm com "usuario: mensagem", enquanto a mensagem
@@ -229,9 +249,10 @@ export async function checkForUpdates() {
   // de isNegotiationClosed tratavam negociações abertas como fechadas e
   // silenciavam o sino inteiro.
   const activeNegotiations = negotiations.filter(n => getNegotiationClosedAt(n) === null);
+  const lastCheckMs = Number(state.lastCheck || 0);
   const recentlyActive = firstRun
     ? activeNegotiations
-    : activeNegotiations.filter(n => (n.date_modified || 0) * 1000 >= state.lastCheck - 5 * 60 * 1000);
+    : activeNegotiations.filter(n => activityTimestampMs(n) >= lastCheckMs - 5 * 60 * 1000);
 
   const seenMessageIds = new Set((state.seenMessageIds || []).filter(id => id !== null && id !== undefined && id !== '').map(String));
   const seenNotifIds = new Set((state.seenNotifIds || []).filter(id => id !== null && id !== undefined && id !== '').map(String));

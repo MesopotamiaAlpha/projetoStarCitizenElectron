@@ -1,7 +1,7 @@
 {
   "name": "companheiro-emoto",
-  "version": "3.6.4",
-  "description": "Companheiro Emoto 3.6.4 — Star Citizen Companion App com acesso mobile local",
+  "version": "3.6.5",
+  "description": "Companheiro Emoto 3.6.5 — Star Citizen Companion App com acesso mobile local",
   "author": "Djzefx",
   "main": "electron/main.js",
   "scripts": {

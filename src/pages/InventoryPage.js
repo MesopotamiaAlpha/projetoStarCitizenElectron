@@ -1945,6 +1945,8 @@ export default function InventoryPage() {
         name: normalizeUexItemName(item.name),
         item_image: normalizeItemImage(item.item_image),
         craft_status: normalizeCraftStatus(item.craft_status),
+        craft_materials: normalizeCraftMaterials(item.craft_materials),
+        craft_attachments: normalizeCraftAttachments(item.craft_attachments),
         reservations: normalizeReservations(item.reservations),
       }));
       itensRef.current = normalized;

@@ -17,6 +17,7 @@ import { markMissionScripFailed, isMissionScripFailureStatus, getMissionScripSta
 import { dispatchMissionRewardsToDefaultInventory, SECURE_DRIVE_ITEM_NAME, getMissionRewardStatus } from '../data/missionRewardDispatch';
 import { groupRecurringMissions, missionBelongsToGroup } from '../data/missionGrouping';
 import { getMissionTimerElapsed, missionTimerStartMs, startMissionTimer, stopMissionTimer } from '../data/missionTimer';
+import { preserveMissionCreatedAt } from '../data/missionPersistence';
 import {
   Plus, Trash2, Check, CheckCircle2, Clock, AlertTriangle,
   Search, MapPin, Users, Package, Crosshair, Edit3, X, Save,
@@ -2873,9 +2874,11 @@ export default function MissionTrackerPage() {
 
   async function handleSave(m) {
     if(m.objectives?.length>0) addToLib(m.objectives.map(o=>o.text));
-    const statusResult = isMissionScripFailureStatus(m.status)
-      ? markMissionScripFailed(m, `Missão marcada como ${m.status}.`)
-      : { mission: m };
+    const existingMission = missions.find(item => String(item?.id) === String(m?.id));
+    const preservedMission = preserveMissionCreatedAt(existingMission, m);
+    const statusResult = isMissionScripFailureStatus(preservedMission.status)
+      ? markMissionScripFailed(preservedMission, `Missão marcada como ${preservedMission.status}.`)
+      : { mission: preservedMission };
     let normalizedMission = statusResult.mission || m;
     let updated=missions.some(x=>x.id===normalizedMission.id)?missions.map(x=>x.id===normalizedMission.id?normalizedMission:x):[normalizedMission,...missions];
     persistMissions(updated);

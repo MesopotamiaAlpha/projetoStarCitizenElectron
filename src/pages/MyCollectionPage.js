@@ -4,7 +4,7 @@ import {
   LayoutGrid, List, Package, Plus, Search, Shield, Star, Trophy, Minus, Trash2, AlertTriangle, CheckCircle2, Wrench, X,
 } from 'lucide-react';
 import ArmorSetModal from '../components/ArmorSetModal';
-import { getDuplicateArmorGroups } from '../data/armorDedup';
+import { getDuplicateArmorGroups, getArmorDisplayGroupIdentity, getArmorDisplayGroupLabel } from '../data/armorDedup';
 
 const PIECE_ICONS = { Helmet: HardHat, Torso: Shirt, Arms: Dumbbell, Legs: Footprints, Backpack };
 const PIECE_PT = { Helmet: 'Capacete', Torso: 'Torso', Arms: 'Braços', Legs: 'Pernas', Backpack: 'Mochila' };
@@ -18,7 +18,7 @@ function pieceQuantity(piece) {
 }
 
 function variantKey(set) {
-  return `${set.base_name || 'Sem nome'}::${set.type || 'Médio'}::${set.manufacturer || 'Sem fabricante'}`;
+  return `${getArmorDisplayGroupIdentity(set)}::${set.type || 'Médio'}::${set.manufacturer || 'Sem fabricante'}`;
 }
 
 function summarizeVariant(set) {
@@ -103,7 +103,7 @@ function PieceRow({ piece, set, onTogglePiece, onTogglePieceWishlist, onUpdateQu
   );
 }
 
-export default function MyCollectionPage({ sets, stats, onTogglePiece, onTogglePieceWishlist, onupdatePieceNotes, onUpdatePieceQuantity, onDeleteArmorSet }) {
+export default function MyCollectionPage({ sets, stats, onTogglePiece, onTogglePieceWishlist, onupdatePieceNotes, onUpdatePieceQuantity, onDeleteArmorSet, onEditArmorSet }) {
   const [activeTab, setActiveTab] = useState('variants');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -175,7 +175,7 @@ export default function MyCollectionPage({ sets, stats, onTogglePiece, onToggleP
       const matches = !query || [representative.base_name, representative.manufacturer, representative.type, ...variants.map(item => item.set.variant_name), ...variants.flatMap(item => item.pieces.map(piece => piece.piece_name))].some(value => String(value || '').toLocaleLowerCase('pt-BR').includes(query));
       const typeMatches = typeFilter === 'all' || representative.type === typeFilter;
       const statusMatches = statusFilter === 'all' || (statusFilter === 'complete' && variants.every(item => item.complete)) || (statusFilter === 'partial' && ownedTypes > 0 && ownedTypes < total) || (statusFilter === 'none' && ownedTypes === 0);
-      return { key: variantKey(representative), baseName: representative.base_name, manufacturer: representative.manufacturer, type: representative.type, variants, ownedTypes, total, totalQuantity: totalQuantityGroup, lastObtainedAt: Math.max(...variants.map(item => item.lastObtainedAt), 0), matches, typeMatches, statusMatches };
+      return { key: variantKey(representative), baseName: getArmorDisplayGroupLabel(representative), manufacturer: representative.manufacturer, type: representative.type, variants, ownedTypes, total, totalQuantity: totalQuantityGroup, lastObtainedAt: Math.max(...variants.map(item => item.lastObtainedAt), 0), matches, typeMatches, statusMatches };
     }).filter(group => group.matches && group.typeMatches && group.statusMatches).sort((a, b) => {
       if (sortBy === 'quantity') return b.totalQuantity - a.totalQuantity;
       if (sortBy === 'name') return `${a.baseName} ${a.manufacturer}`.localeCompare(`${b.baseName} ${b.manufacturer}`);
@@ -259,7 +259,7 @@ export default function MyCollectionPage({ sets, stats, onTogglePiece, onToggleP
         )}
         {activeItems.length > PAGE_SIZE && <div className="armor-pagination"><button type="button" disabled={safePage <= 1} onClick={() => setPage(value => Math.max(1, value - 1))}>‹ Anterior</button><span>{safePage} / {totalPages}</span><button type="button" disabled={safePage >= totalPages} onClick={() => setPage(value => Math.min(totalPages, value + 1))}>Próxima ›</button></div>}
       </div>
-      {selectedSet && <ArmorSetModal set={selectedSet} sets={sets} onClose={() => setSelectedSet(null)} onTogglePiece={onTogglePiece} onTogglePieceWishlist={onTogglePieceWishlist} onUpdatePieceNotes={onupdatePieceNotes} />}
+      {selectedSet && <ArmorSetModal set={selectedSet} sets={sets} onClose={() => setSelectedSet(null)} onTogglePiece={onTogglePiece} onTogglePieceWishlist={onTogglePieceWishlist} onUpdatePieceNotes={onupdatePieceNotes} onUpdatePieceQuantity={onUpdatePieceQuantity} onEdit={onEditArmorSet} />}
     </div>
   );
 }

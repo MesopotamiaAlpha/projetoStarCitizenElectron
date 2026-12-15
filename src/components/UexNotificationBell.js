@@ -6,7 +6,9 @@ import { UEX_ACTIVE_NEGOTIATION_EVENT, getActiveNegotiationHash } from '../data/
 import { claimNotificationSound } from '../data/notificationSoundGate';
 import { markHeard, wasMessageHeard, listHeardMessages } from '../data/uexHeardMessages';
 
-const POLL_INTERVAL_MS = 90 * 1000; // 90s para negociações
+// A lista e a tela de chats usam 15s; manter o sino no mesmo ciclo evita que
+// uma mensagem nova fique até 90s sem aviso enquanto a tela está aberta.
+const POLL_INTERVAL_MS = 15 * 1000;
 const SOUND_MUTED_KEY = 'sc_uex_notif_sound_muted_v1';
 
 function dedupeNotificationItems(list) {

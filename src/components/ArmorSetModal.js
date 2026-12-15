@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import {
   X, Shield, CheckCircle2, Star, MapPin, HardHat,
   Shirt, Dumbbell, Footprints, Backpack, Tag,
-  Zap, Thermometer, FlaskConical, Eye, Activity
+  Zap, Thermometer, FlaskConical, Eye, Activity, Minus, Plus, Edit3
 } from 'lucide-react';
 import { ProvenanceBadge } from './ProvenanceBadge';
 
@@ -173,7 +173,7 @@ function PieceCard({ piece, onToggleOwned, onToggleWishlist, onUpdateNotes, onUp
   );
 }
 
-export default function ArmorSetModal({ set, sets, onClose, onTogglePiece, onTogglePieceWishlist, onUpdatePieceNotes, onUpdatePieceQuantity }) {
+export default function ArmorSetModal({ set, sets, onClose, onTogglePiece, onTogglePieceWishlist, onUpdatePieceNotes, onUpdatePieceQuantity, onEdit }) {
   const [openPiece, setAbrirPiece] = useState(null);
 
   const liveSet = sets.find(s=>s.id===set.id)||set;
@@ -228,7 +228,10 @@ export default function ArmorSetModal({ set, sets, onClose, onTogglePiece, onTog
               <div className="modal-manufacturer">{liveSet.manufacturer} · {liveSet.category}</div>
             </div>
           </div>
-          <button className="modal-close" onClick={onClose}><X size={16}/></button>
+          <div style={{ display:'flex', gap:7, alignItems:'center' }}>
+            {onEdit && <button type="button" className="action-btn" onClick={() => onEdit(liveSet)} style={{ padding:'7px 10px', display:'flex', alignItems:'center', gap:5 }}><Edit3 size={13}/> Editar</button>}
+            <button className="modal-close" onClick={onClose}><X size={16}/></button>
+          </div>
         </div>
 
         <div style={{ padding:'20px 28px',display:'grid',gridTemplateColumns:'1fr 1fr',gap:24 }}>

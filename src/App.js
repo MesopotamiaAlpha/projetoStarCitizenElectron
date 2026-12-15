@@ -347,6 +347,7 @@ export default function App() {
   const [pendingNegotiationHash, setPendingNegotiationHash] = useState('');
   const [sets,       setSets]       = useState([]);
   const [stats,      setStats]      = useState(null);
+  const [armorEditTarget, setArmorEditTarget] = useState(null);
   const [loading,    setLoading]    = useState(true);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
@@ -659,12 +660,12 @@ export default function App() {
           })}
         </nav>
         <div className="sidebar-footer">
-          <button className="visual-mode-toggle" type="button" onClick={cycleVisualMode} title="Alternar efeitos visuais da versão 3.6.4" aria-label={`Efeitos visuais: ${visualMode}`}>
+          <button className="visual-mode-toggle" type="button" onClick={cycleVisualMode} title="Alternar efeitos visuais da versão 3.6.5" aria-label={`Efeitos visuais: ${visualMode}`}>
             <span className="visual-mode-dot" />
             <span>{visualMode === 'off' ? 'Efeitos desligados' : visualMode === 'economic' ? 'Efeitos econômicos' : 'Efeitos imersivos'}</span>
           </button>
           {ENABLE_FX_DIAGNOSTICS && <VisualEffectsDiagnostics mode={visualMode} activePage={activePage} />}
-          <span className="version-badge">v3.6.4</span>
+          <span className="version-badge">v3.6.5</span>
         </div>
       </aside>
 
@@ -682,12 +683,12 @@ export default function App() {
         <AnimatedContent key={activePage} className="page-transition-shell" direction="vertical" distance={18} duration={0.45} allowMotion={visualMode !== 'off'}>
           <div data-active-page={activePage}>
           {activePage==='dashboard'  && <DashboardPage    sets={sets} stats={stats} onNavigate={goToPage} />}
-          {activePage==='all'        && <TodosArmorsPage    sets={sets} onTogglePiece={handleTogglePiece} onTogglePieceWishlist={handleTogglePieceWishlist} onupdatePieceNotes={handleupdatePieceNotes} onUpdatePieceQuantity={handleUpdatePieceQuantity} />}
-          {activePage==='collection' && <MyCollectionPage sets={sets} stats={stats} onTogglePiece={handleTogglePiece} onTogglePieceWishlist={handleTogglePieceWishlist} onupdatePieceNotes={handleupdatePieceNotes} onUpdatePieceQuantity={handleUpdatePieceQuantity} onDeleteArmorSet={handleDeleteArmorSet} />}
+          {activePage==='all'        && <TodosArmorsPage    sets={sets} onTogglePiece={handleTogglePiece} onTogglePieceWishlist={handleTogglePieceWishlist} onUpdatePieceNotes={handleupdatePieceNotes} onUpdatePieceQuantity={handleUpdatePieceQuantity} onEditArmorSet={set => { setArmorEditTarget(set); setActivePage('custom'); }} />}
+          {activePage==='collection' && <MyCollectionPage sets={sets} stats={stats} onTogglePiece={handleTogglePiece} onTogglePieceWishlist={handleTogglePieceWishlist} onupdatePieceNotes={handleupdatePieceNotes} onUpdatePieceQuantity={handleUpdatePieceQuantity} onDeleteArmorSet={handleDeleteArmorSet} onEditArmorSet={set => { setArmorEditTarget(set); setActivePage('custom'); }} />}
           {activePage==='inventory'  && <InventoryPage />}
           {activePage==='blueprints' && <BlueprintPage />}
           {activePage==='materials'  && <MaterialTrackerPage />}
-          {activePage==='custom'     && <CustomArmorPage  sets={sets} onAtualizar={loadData} />}
+          {activePage==='custom'     && <CustomArmorPage  sets={sets} onAtualizar={loadData} editSet={armorEditTarget} onEditConsumed={() => setArmorEditTarget(null)} />}
           {activePage==='mining'     && <MiningPage />}
           {activePage==='mininggroup' && <MiningGrupoPage />}
           {activePage==='clanvault' && <ClanVaultPage />}

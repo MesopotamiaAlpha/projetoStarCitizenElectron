@@ -282,7 +282,7 @@ function UexImportPanel({ sets, onAtualizar, onClose }) {
   );
 }
 
-export default function CustomArmorPage({ sets, onAtualizar }) {
+export default function CustomArmorPage({ sets, onAtualizar, editSet, onEditConsumed }) {
   const [showForm,     setShowForm]     = useState(false);
   const [showImport,   setShowImport]   = useState(false);
   const [editingId,    setEditingId]    = useState(null);
@@ -330,6 +330,12 @@ export default function CustomArmorPage({ sets, onAtualizar }) {
     setDuplicateSelection(previous => previous.length ? previous.filter(id => removeByDefault.includes(id)) : removeByDefault);
   }, [duplicateGroups]);
   const api = window.electronAPI;
+
+  useEffect(() => {
+    if (!editSet) return;
+    startEdit(editSet);
+    onEditConsumed?.();
+  }, [editSet]);
 
   function addPieceType() {
     const value = newPieceType.trim();

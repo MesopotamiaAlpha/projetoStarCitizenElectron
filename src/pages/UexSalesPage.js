@@ -1213,7 +1213,7 @@ function CatalogItemCard({ item, sales, itemSales: indexedItemSales, inventorySu
                   <div style={{ fontSize:9, fontWeight:700, color:'var(--text-muted)', textTransform:'uppercase', letterSpacing:'0.08em', marginBottom:6 }}>Vendas Registradas</div>
                   {itemSales.slice(0,5).map(s => (
                     <div key={s.id} style={{ display:'flex', justifyContent:'space-between', fontSize:11, padding:'3px 0', borderBottom:'1px solid var(--border-subtle)', color:'var(--text-secondary)' }}>
-                      <span>{ptDate(s.date)}{s.buyer?` → ${s.buyer}`:''}</span>
+                      <span>{ptDate(s.date)}{s.buyer?` → ${s.buyer}`:''}{s.is_additional_sale_item ? ' · item adicional' : ''}{s.qty > 1 ? ` · ×${s.qty}` : ''}</span>
                       <span style={{ fontFamily:'Share Tech Mono,monospace', color:'var(--accent-green)', fontWeight:700 }}>{ptMoney(s.total_revenue)} aUEC</span>
                     </div>
                   ))}
@@ -1254,10 +1254,19 @@ function MyItemsTab({ catalog, sales, trendData, trendDataFetchedAt, inventoryIt
     const map = new Map();
     for (const sale of sales) {
       if (sale.type !== 'sold') continue;
-      const key = String(sale.title || '').trim().toLowerCase();
-      if (!key) continue;
-      if (!map.has(key)) map.set(key, []);
-      map.get(key).push(sale);
+      const entries = [{ sale, title: sale.title, quantity: sale.qty, total: sale.total_revenue }];
+      (Array.isArray(sale.additional_items) ? sale.additional_items : []).forEach((item, index) => {
+        entries.push({
+          sale: { ...sale, id: `${sale.id}-additional-${index}`, title: item.title, qty: item.quantity, total_revenue: item.total, is_additional_sale_item: true, parent_sale_id: sale.id },
+          title: item.title,
+        });
+      });
+      entries.forEach(({ sale: entry, title }) => {
+        const key = String(title || '').trim().toLowerCase();
+        if (!key) return;
+        if (!map.has(key)) map.set(key, []);
+        map.get(key).push(entry);
+      });
     }
     return map;
   }, [sales]);
@@ -1511,6 +1520,17 @@ function SaleDetailsModal({ sale, onClose, onSave }) {
                   </div>
                 ))}
               </div>
+              {Array.isArray(sale.additional_items) && sale.additional_items.length > 0 && (
+                <div style={{ marginTop:12, padding:'10px 12px', background:'rgba(167,139,250,0.06)', border:'1px solid rgba(167,139,250,0.24)', borderRadius:7 }}>
+                  <div style={{ color:'var(--accent-purple)', fontSize:10, fontWeight:800, textTransform:'uppercase', letterSpacing:'0.06em', marginBottom:7 }}>Itens adicionais da mesma negociação</div>
+                  {sale.additional_items.map((item, index) => (
+                    <div key={`${item.listingId || item.title}-${index}`} style={{ display:'flex', justifyContent:'space-between', gap:10, padding:'5px 0', borderBottom:index < sale.additional_items.length - 1 ? '1px solid var(--border-subtle)' : 'none', fontSize:11 }}>
+                      <span style={{ color:'var(--text-secondary)' }}>{item.title} · {item.quantity}× {ptMoney(item.unitPrice)} aUEC</span>
+                      <strong style={{ color:'var(--accent-purple)', fontFamily:'Share Tech Mono,monospace', whiteSpace:'nowrap' }}>{ptMoney(item.total)} aUEC</strong>
+                    </div>
+                  ))}
+                </div>
+              )}
               {sale.notes && <div style={{ marginTop:12, padding:'10px 12px', background:'rgba(255,255,255,0.03)', border:'1px solid var(--border-subtle)', borderRadius:6, color:'var(--text-secondary)', fontSize:12, lineHeight:1.5, whiteSpace:'pre-wrap' }}><strong style={{ color:'var(--text-muted)', fontSize:10, textTransform:'uppercase', letterSpacing:'0.06em' }}>Notas</strong><div style={{ marginTop:5 }}>{sale.notes}</div></div>}
               {technicalRows.length > 0 && (
                 <details style={{ marginTop:12 }}>
@@ -1651,6 +1671,7 @@ function SalesTab({ sales, onDelete, onUpdate }) {
                     {s.quality !== null && s.quality !== undefined && String(s.quality).trim() !== '' && Number(s.quality) > 0 && <span style={{ marginLeft:8, color:'var(--accent-gold)' }}>★ {s.quality}</span>}
                     {s.buyer && <span style={{ marginLeft:8 }}>→ {s.buyer}</span>}
                     {s.notes && <span style={{ marginLeft:8, fontStyle:'italic' }}>{s.notes}</span>}
+                    {Array.isArray(s.additional_items) && s.additional_items.length > 0 && <span style={{ marginLeft:8, color:'var(--accent-purple)' }}>+ {s.additional_items.length} item(ns) adicional(is)</span>}
                   </div>
                 </div>
                 {s.type === 'sold' && (

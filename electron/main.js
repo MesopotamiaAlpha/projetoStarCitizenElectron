@@ -6,7 +6,7 @@ const { createMobileServer, DEFAULT_PORT: MOBILE_DEFAULT_PORT } = require('./mob
 const { fileSignature, saveDatabaseSnapshot } = require('./dbPersistence.cjs');
 const { MAX_UEX_ENDPOINT_LENGTH, normalizeUexEndpoint } = require('./uexEndpoint.cjs');
 const { parseInventoryImageDataUrl, safeInventoryImageName } = require('./inventoryImage.cjs');
-const { buildInventoryBackup, inventoryBackupCount } = require('./inventoryBackup.cjs');
+const { buildInventoryBackup, inventoryBackupCount, normalizeInventoryRecord } = require('./inventoryBackup.cjs');
 const fs   = require('fs');
 const SCMDB_CATALOG = require('./scmdbBlueprintCatalog.json');
 const isDev = process.env.NODE_ENV === 'development';
@@ -1234,10 +1234,16 @@ ipcMain.handle('create-custom-set', (event,{set,pieces}) => {
   saveDb(); return {success:true,setId};
 });
 ipcMain.handle('update-custom-set', (event,{setId,set}) => {
+  const existing = queryOne('SELECT id FROM armor_sets WHERE id=?', [setId]);
+  if (!existing) return { success:false, error:'Conjunto de armadura não encontrado.' };
+  const duplicate = queryOne('SELECT id FROM armor_sets WHERE id<>? AND lower(base_name)=lower(?) AND lower(variant_name)=lower(?) LIMIT 1',[setId,set.base_name||set.set_name,set.variant_name||'Base']);
+  if (duplicate) return { success:false, duplicate:true, error:'Já existe outro conjunto com esta base e variante.' };
   db.run(`UPDATE armor_sets SET base_name=?,variant_name=?,manufacturer=?,type=?,category=?,description=?,lore=?,tags=?,added_version=?,rarity=? WHERE id=?`,[set.base_name||set.set_name,set.variant_name||'Base',set.manufacturer,set.type,set.category,set.description||'',set.lore||'',JSON.stringify(set.tags||[]),set.added_version||'4.0',set.rarity||'Common',setId]);
   saveDb(); return {success:true};
 });
 ipcMain.handle('update-custom-piece', (event,{pieceId,piece}) => {
+  const existing = queryOne('SELECT id FROM armor_pieces WHERE id=?', [pieceId]);
+  if (!existing) return { success:false, error:'Peça de armadura não encontrada.' };
   db.run(`UPDATE armor_pieces SET piece_type=?,piece_name=?,resistance_physical=?,resistance_energy=?,resistance_distortion=?,resistance_thermal=?,resistance_biochemical=?,resistance_stun=?,mobility_penalty=?,slots=?,is_lootable=?,is_purchasable=?,buy_location=?,how_to_get=?,price_auec=?,description=? WHERE id=?`,[piece.piece_type,piece.piece_name,+piece.resistance_physical||0,+piece.resistance_energy||0,+piece.resistance_distortion||0,+piece.resistance_thermal||0,+piece.resistance_biochemical||0,+piece.resistance_stun||0,+piece.mobility_penalty||0,+piece.slots||0,piece.is_lootable?1:0,piece.is_purchasable?1:0,piece.buy_location||'',piece.how_to_get||'',+piece.price_auec||0,piece.description||'',pieceId]);
   saveDb(); return {success:true};
 });
@@ -2373,41 +2379,57 @@ ipcMain.handle('uex-post', async (event, payload = {}) => {
 
 // ── Inventory IPC ────────────────────────────────────────────────────────────
 ipcMain.handle('inventory-get-all', () => {
-  return queryAll('SELECT * FROM inventory_items ORDER BY system, location_name, category, name');
+  const records = queryAll('SELECT * FROM inventory_items ORDER BY system, location_name, category, name');
+  let repaired = false;
+  for (const record of records) {
+    const safeRecord = normalizeInventoryRecord(record);
+    if (!safeRecord._inventory_repairs) continue;
+    db.run(`UPDATE inventory_items SET craft_status=?, craft_materials=?, craft_attachments=?, item_image=?, reservations=?, updated_at=datetime('now') WHERE id=?`, [
+      safeRecord.craft_status, safeRecord.craft_materials, safeRecord.craft_attachments,
+      safeRecord.item_image, safeRecord.reservations, record.id,
+    ]);
+    repaired = true;
+    Object.assign(record, safeRecord);
+    delete record._inventory_repairs;
+  }
+  if (repaired) saveDb();
+  return records;
 });
 
 ipcMain.handle('inventory-create', (event, item) => {
+  const safeItem = normalizeInventoryRecord(item || {});
   db.run(`INSERT INTO inventory_items
     (name,category,subcategory,system,location_type,location_name,container,
      quantity,unit,size,grade,manufacturer,condition,value_auec,is_contraband,notes,
            is_crafted,craft_status,craft_materials,craft_attachments,item_image,reservations)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [item.name, item.category||'Miscellaneous', item.subcategory||'',
-     item.system||'Stanton', item.location_type||'Station',
-     item.location_name||'', item.container||'',
-     (Number(item.quantity) >= 0 ? Number(item.quantity) : 0), item.unit||'un',
-     item.size||'', item.grade||'', item.manufacturer||'',
-     item.condition||'Good', Number(item.value_auec)||0,
-     item.is_contraband?1:0, item.notes||'',
-      item.is_crafted?1:0, JSON.stringify(item.craft_status||[]), JSON.stringify(item.craft_materials||[]), JSON.stringify(item.craft_attachments||[]), String(item.item_image||''), JSON.stringify(item.reservations||[])]);
+    [safeItem.name, safeItem.category||'Miscellaneous', safeItem.subcategory||'',
+     safeItem.system||'Stanton', safeItem.location_type||'Station',
+     safeItem.location_name||'', safeItem.container||'',
+     (Number(safeItem.quantity) >= 0 ? Number(safeItem.quantity) : 0), safeItem.unit||'un',
+     safeItem.size||'', safeItem.grade||'', safeItem.manufacturer||'',
+     safeItem.condition||'Good', Number(safeItem.value_auec)||0,
+     safeItem.is_contraband?1:0, safeItem.notes||'',
+      safeItem.is_crafted?1:0, safeItem.craft_status, safeItem.craft_materials, safeItem.craft_attachments, safeItem.item_image, safeItem.reservations]);
   const id = queryOne('SELECT last_insert_rowid() as id').id;
   saveDb();
   return { success: true, id };
 });
 
 ipcMain.handle('inventory-update', (event, item) => {
+  const safeItem = normalizeInventoryRecord(item || {});
   db.run(`UPDATE inventory_items SET
     name=?,category=?,subcategory=?,system=?,location_type=?,location_name=?,
     container=?,quantity=?,unit=?,size=?,grade=?,manufacturer=?,condition=?,
          value_auec=?,is_contraband=?,notes=?,is_crafted=?,craft_status=?,craft_materials=?,craft_attachments=?,item_image=?,reservations=?,updated_at=datetime('now')
      WHERE id=?`,
-    [item.name, item.category, item.subcategory||'',
-     item.system, item.location_type, item.location_name,
-     item.container||'', (Number(item.quantity) >= 0 ? Number(item.quantity) : 0), item.unit||'un',
-     item.size||'', item.grade||'', item.manufacturer||'',
-     item.condition||'Good', Number(item.value_auec)||0,
-      item.is_contraband?1:0, item.notes||'',
-      item.is_crafted?1:0, JSON.stringify(item.craft_status||[]), JSON.stringify(item.craft_materials||[]), JSON.stringify(item.craft_attachments||[]), String(item.item_image||''), JSON.stringify(item.reservations||[]), item.id]);
+    [safeItem.name, safeItem.category, safeItem.subcategory||'',
+     safeItem.system, safeItem.location_type, safeItem.location_name,
+     safeItem.container||'', (Number(safeItem.quantity) >= 0 ? Number(safeItem.quantity) : 0), safeItem.unit||'un',
+     safeItem.size||'', safeItem.grade||'', safeItem.manufacturer||'',
+     safeItem.condition||'Good', Number(safeItem.value_auec)||0,
+      safeItem.is_contraband?1:0, safeItem.notes||'',
+      safeItem.is_crafted?1:0, safeItem.craft_status, safeItem.craft_materials, safeItem.craft_attachments, safeItem.item_image, safeItem.reservations, safeItem.id]);
   saveDb();
   return { success: true };
 });
@@ -2443,22 +2465,20 @@ function importInventoryRecords(section) {
         continue;
       }
       const before = queryOne('SELECT id FROM inventory_items WHERE id=?', [Number(record.id)]);
+      const safeRecord = normalizeInventoryRecord(record);
       db.run(`INSERT OR IGNORE INTO inventory_items
         (id,name,category,subcategory,system,location_type,location_name,container,
          quantity,unit,size,grade,manufacturer,condition,value_auec,is_contraband,notes,
          is_crafted,craft_status,craft_materials,craft_attachments,item_image,reservations,created_at,updated_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
-        Number(record.id), String(record.name), record.category || 'Miscellaneous', record.subcategory || '',
-        record.system || 'Stanton', record.location_type || 'Station', record.location_name || '', record.container || '',
-        Number(record.quantity) >= 0 ? Number(record.quantity) : 0, record.unit || 'un', record.size || '',
-        record.grade || '', record.manufacturer || '', record.condition || 'Good', Number(record.value_auec) || 0,
-        record.is_contraband ? 1 : 0, record.notes || '', record.is_crafted ? 1 : 0,
-        typeof record.craft_status === 'string' ? record.craft_status : JSON.stringify(record.craft_status || []),
-        typeof record.craft_materials === 'string' ? record.craft_materials : JSON.stringify(record.craft_materials || []),
-        typeof record.craft_attachments === 'string' ? record.craft_attachments : JSON.stringify(record.craft_attachments || []),
-        String(record.item_image || ''),
-        typeof record.reservations === 'string' ? record.reservations : JSON.stringify(record.reservations || []),
-        record.created_at || new Date().toISOString(), record.updated_at || record.created_at || new Date().toISOString(),
+        Number(safeRecord.id), String(safeRecord.name), safeRecord.category || 'Miscellaneous', safeRecord.subcategory || '',
+        safeRecord.system || 'Stanton', safeRecord.location_type || 'Station', safeRecord.location_name || '', safeRecord.container || '',
+        Number(safeRecord.quantity) >= 0 ? Number(safeRecord.quantity) : 0, safeRecord.unit || 'un', safeRecord.size || '',
+        safeRecord.grade || '', safeRecord.manufacturer || '', safeRecord.condition || 'Good', Number(safeRecord.value_auec) || 0,
+        safeRecord.is_contraband ? 1 : 0, safeRecord.notes || '', safeRecord.is_crafted ? 1 : 0,
+        safeRecord.craft_status, safeRecord.craft_materials, safeRecord.craft_attachments,
+        safeRecord.item_image, safeRecord.reservations,
+        safeRecord.created_at || new Date().toISOString(), safeRecord.updated_at || safeRecord.created_at || new Date().toISOString(),
       ]);
       if (before) skipped += 1;
       else imported += 1;

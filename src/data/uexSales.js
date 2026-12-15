@@ -306,6 +306,13 @@ export async function registerNegotiationSale(negotiation, overrides = {}, consu
     linkedCatalog.in_stock = Math.max(0, available - item.quantity);
     linkedCatalog.is_sold_out = linkedCatalog.in_stock <= 0 ? 1 : 0;
     linkedCatalog.last_sale_at = new Date().toISOString();
+    let armor = { success: true, status: 'not_linked', consumed: false, message: 'Nenhum vínculo com a coleção de armaduras foi configurado.' };
+    const armorPieceIds = Array.isArray(binding?.armorPieceIds) ? binding.armorPieceIds : (Array.isArray(binding?.armor_piece_ids) ? binding.armor_piece_ids : []);
+    const armorSetIds = Array.isArray(binding?.armorSetIds) ? binding.armorSetIds : (Array.isArray(binding?.armor_set_ids) ? binding.armor_set_ids : []);
+    if ((armorPieceIds.length || armorSetIds.length) && typeof consumers.onConsumeArmorStock === 'function') {
+      const result = await consumers.onConsumeArmorStock({ pieceIds: armorPieceIds, setIds: armorSetIds, quantity: item.quantity });
+      armor = { ...result, status: result?.success ? (result?.consumed ? 'consumed' : 'not_linked') : 'failed', message: result?.message || '' };
+    }
     let inventory = { success: true, status: 'not_linked', message: 'Nenhum local do Inventário de Itens foi vinculado.' };
     const binding = linkedCatalog.inventory_binding || {};
     const locationKeys = Array.isArray(binding.locationKeys)
@@ -315,7 +322,7 @@ export async function registerNegotiationSale(negotiation, overrides = {}, consu
       const result = await consumers.onConsumeInventoryStock({ name: linkedCatalog.title, locationKeys, quantity: item.quantity, listing: linkedCatalog });
       inventory = { ...result, status: result?.success ? (result?.consumed ? 'consumed' : 'not_linked') : 'failed', message: result?.message || '' };
     }
-    additionalConsumption.push({ ...item, status: 'consumed', inventoryConsumption: inventory });
+    additionalConsumption.push({ ...item, status: armor.status === 'failed' || inventory.status === 'failed' ? 'failed' : 'consumed', armorConsumption: armor, inventoryConsumption: inventory });
   }
   savedSale.additional_consumption = additionalConsumption;
   const updatedSaleIndex = sales.findIndex(item => item.id === savedSale.id);
