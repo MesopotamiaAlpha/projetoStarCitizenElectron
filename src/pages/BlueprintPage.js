@@ -39,6 +39,15 @@ function inferScmdbSize(item) {
   return match ? match[1] : 'Personal';
 }
 
+// O Smart Citizen pode prefixar o nome com o código da variante entre colchetes
+// (por exemplo, "[E-S3] NDB-30 Repeater"). O SCMDB usa o nome-base; ambos
+// precisam chegar ao banco com a mesma identidade e a mesma apresentação.
+export function normalizeBlueprintName(value) {
+  let name = String(value || '').trim();
+  while (/^\[[^\]]+\]\s*/.test(name)) name = name.replace(/^\[[^\]]+\]\s*/, '').trim();
+  return name;
+}
+
 export function normalizeScmdbBackup(parsed) {
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.blueprints)) {
     throw new Error('Arquivo inválido: o backup precisa conter uma lista "blueprints" do SCMDB.');
@@ -47,7 +56,7 @@ export function normalizeScmdbBackup(parsed) {
   const importedAt = new Date().toISOString();
   const list = parsed.blueprints.map((item, index) => {
     const tag = String(item?.tag || item?.scmdb_tag || item?.guid || '').trim();
-    const name = String(item?.name || item?.productName || '').trim();
+    const name = normalizeBlueprintName(item?.name || item?.productName);
     if (!tag || !name) return null;
     const identity = tag.toLowerCase();
     if (seen.has(identity)) return null;
@@ -81,6 +90,36 @@ export function normalizeScmdbBackup(parsed) {
     };
   }).filter(Boolean);
   if (!list.length) throw new Error('O backup SCMDB não contém blueprints válidas para importar.');
+  return list;
+}
+
+export function normalizeStarCitizenBlueprintBackup(parsed) {
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.blueprints)) {
+    throw new Error('Arquivo inválido: o backup precisa conter uma lista "blueprints" do Star Citizen.');
+  }
+  const seen = new Set();
+  const importedAt = new Date().toISOString();
+  const list = parsed.blueprints.map(item => {
+    const name = normalizeBlueprintName(item?.name);
+    const identity = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
+    if (!name || seen.has(identity)) return null;
+    seen.add(identity);
+    return {
+      name,
+      category: inferScmdbCategory({ name }),
+      subcategory: 'Star Citizen',
+      item_size: 'Personal',
+      description: 'Blueprint restaurada do backup de blueprints adquiridas do Star Citizen.',
+      how_to_get: 'Restaurada do backup do Star Citizen',
+      patch_added: 'Star Citizen',
+      notes: `Star Citizen · importada em: ${importedAt}`,
+      source: 'STAR_CITIZEN',
+      preserveIngredients: true,
+      ingredients: [],
+      userState: { owned: item?.completed === true ? 1 : 0, wishlist: item?.favorite === true ? 1 : 0 },
+    };
+  }).filter(Boolean);
+  if (!list.length) throw new Error('O backup do Star Citizen não contém blueprints válidas.');
   return list;
 }
 
@@ -202,6 +241,32 @@ function buildMockBpAPI() {
       save(s);
       return { success:true, imported, skipped };
     },
+    importStarCitizen: async (list) => {
+      const s = load();
+      const byName = new Map(s.custom.map(bp => [String(bp.name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), bp]));
+      let imported = 0; let updated = 0; let skipped = 0;
+      (list || []).forEach(item => {
+        const key = String(item?.name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        if (!key) { skipped++; return; }
+        const existing = byName.get(key);
+        if (existing) {
+          const owned = item.userState?.owned ? 1 : 0;
+          const wishlist = item.userState?.wishlist ? 1 : 0;
+          s.state[`b${existing.id}o`] = owned;
+          s.state[`b${existing.id}w`] = wishlist;
+          if (owned && !s.state[`b${existing.id}d`]) s.state[`b${existing.id}d`] = new Date().toISOString();
+          updated++; return;
+        }
+        const id = s.nextId++;
+        s.custom.push({ ...item, id, ingredients:[], is_default:0, source:'STAR_CITIZEN' });
+        s.state[`b${id}o`] = item.userState?.owned ? 1 : 0;
+        s.state[`b${id}w`] = item.userState?.wishlist ? 1 : 0;
+        s.state[`b${id}c`] = 0;
+        s.state[`b${id}d`] = item.userState?.owned ? new Date().toISOString() : null;
+        byName.set(key, s.custom[s.custom.length - 1]); imported++;
+      });
+      save(s); return { success:true, imported, updated, skipped };
+    },
     getStats: async () => {
       const s=load(); const bps=s.custom;
       return { total:bps.length, owned:bps.filter(b=>s.state[`b${b.id}o`]).length,
@@ -222,7 +287,8 @@ function getBpAPI() {
       createCustom:     (d) => window.electronAPI.bpCreateCustom(d),
       updateCustom:     (d) => window.electronAPI.bpUpdateCustom(d),
       deleteCustom:     (id) => window.electronAPI.bpDeleteCustom(id),
-      importScmdb:      (list) => window.electronAPI.bpImportScmdb(list),
+    importScmdb:      (list) => window.electronAPI.bpImportScmdb(list),
+      importStarCitizen: (list) => window.electronAPI.bpImportCustom(list),
       getStats:         () => window.electronAPI.bpGetStats(),
     };
   }
@@ -562,6 +628,25 @@ export default function BlueprintPage() {
     }
   }
 
+  async function handleStarCitizenFile(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setScmdbImporting(true);
+    setScmdbMessage({ type:'info', text:`Lendo backup Star Citizen ${file.name}...` });
+    try {
+      const parsed = JSON.parse(await file.text());
+      const normalized = normalizeStarCitizenBlueprintBackup(parsed);
+      if (typeof api.importStarCitizen !== 'function') throw new Error('A ponte Electron não possui o importador Star Citizen.');
+      const result = await api.importStarCitizen(normalized);
+      normalized.forEach(bp => setProvenance('blueprint', bp.name, SOURCES.MANUAL));
+      await loadData();
+      setScmdbMessage({ type:'ok', text:`Star Citizen restaurado: ${result.imported || 0} nova(s) · ${result.updated || 0} atualizada(s) · ${result.skipped || 0} duplicada(s)/inválida(s).` });
+    } catch (error) {
+      setScmdbMessage({ type:'error', text:error.message || 'Não foi possível restaurar o backup Star Citizen.' });
+    } finally { setScmdbImporting(false); }
+  }
+
   async function handleToggleOwned(id)      { await api.toggleOwned(id);     await loadData(); }
   async function handleToggleWishlist(id)   { await api.toggleWishlist(id);   await loadData(); }
   async function handleIncrementCraftado(id) { await api.incrementCraftado(id); await loadData(); }
@@ -671,7 +756,9 @@ export default function BlueprintPage() {
         </div>
         <div style={{ display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',justifyContent:'flex-end' }}>
           <input ref={scmdbInputRef} type="file" accept=".json,application/json" onChange={handleScmdbFile} style={{ display:'none' }}/>
+          <input id="star-citizen-blueprint-input" type="file" accept=".json,application/json" onChange={handleStarCitizenFile} style={{ display:'none' }}/>
           <button onClick={()=>scmdbInputRef.current?.click()} disabled={scmdbImporting} title="Importar backup JSON do SCMDB" style={{ display:'flex',alignItems:'center',gap:6,padding:'8px 11px',background:'rgba(167,139,250,0.1)',border:'1px solid rgba(167,139,250,0.35)',borderRadius:6,color:'var(--accent-purple)',cursor:scmdbImporting?'wait':'pointer',fontFamily:'"Exo 2",sans-serif',fontSize:11,fontWeight:700,textTransform:'uppercase',opacity:scmdbImporting?0.65:1 }}><Upload size={12}/>{scmdbImporting?'Restaurando...':'Restaurar backup SCMDB'}</button>
+          <button onClick={()=>document.getElementById('star-citizen-blueprint-input')?.click()} disabled={scmdbImporting} title="Importar backup JSON de blueprints adquiridas do Star Citizen" style={{ display:'flex',alignItems:'center',gap:6,padding:'8px 11px',background:'rgba(56,189,248,0.1)',border:'1px solid rgba(56,189,248,0.35)',borderRadius:6,color:'var(--accent-primary)',cursor:scmdbImporting?'wait':'pointer',fontFamily:'"Exo 2",sans-serif',fontSize:11,fontWeight:700,textTransform:'uppercase',opacity:scmdbImporting?0.65:1 }}><Upload size={12}/>{scmdbImporting?'Restaurando...':'Restaurar backup Star Citizen'}</button>
           <button onClick={loadData} style={{ padding:'8px 12px',background:'transparent',border:'1px solid var(--border-subtle)',borderRadius:6,color:'var(--text-secondary)',cursor:'pointer',display:'flex',alignItems:'center',gap:5,fontSize:12 }}><RefreshCw size={12}/></button>
           {!showForm&&!editingBp&&(
             <button onClick={()=>setShowForm(true)} style={{ display:'flex',alignItems:'center',gap:7,padding:'9px 16px',background:'rgba(56,189,248,0.1)',border:'1px solid var(--border-normal)',borderRadius:8,color:'var(--accent-primary)',fontFamily:'"Exo 2",sans-serif',fontSize:13,fontWeight:700,letterSpacing:'0.06em',textTransform:'uppercase',cursor:'pointer' }}>

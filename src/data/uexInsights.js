@@ -105,13 +105,14 @@ export async function uexInsightFetch(endpoint, params = {}, options = {}) {
   const secretKey = options.secretKey ?? loadUexSecretKey();
 
   if (typeof window !== 'undefined' && window.electronAPI?.uexFetch) {
-    const result = await window.electronAPI.uexFetch({ endpoint: resource, token, secretKey });
+    const result = await window.electronAPI.uexFetch({ endpoint: resource, token, secretKey, cacheMode: options.cacheMode || 'default' });
     if (result?.success) return result.data;
     throw new Error(result?.message || `Falha ao consultar ${endpoint}`);
   }
 
   const response = await fetch(`${UEX_BASE}/${resource}`, {
     headers: { 'Content-Type': 'application/json' },
+    cache: options.cacheMode === 'no-store' ? 'no-store' : 'default',
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const json = await response.json();

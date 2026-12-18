@@ -39,6 +39,31 @@ export function clearOreVaultDefaultDestination() {
   return saveOreVaultDefaultDestination(null);
 }
 
+// Move todas as entradas existentes para uma nova localização. A operação é
+// registrada no histórico para que a alteração em massa também possa ser
+// auditada posteriormente.
+export function moveAllOreEntriesToLocation(destination) {
+  const location = String(
+    destination?.location_name ?? destination?.value ?? destination?.label ?? destination ?? ''
+  ).trim();
+  if (!location) return { success: false, message: 'Localização de destino obrigatória.', moved: 0, vault: loadVault() };
+
+  const current = loadVault();
+  const entries = Array.isArray(current.entries) ? current.entries : [];
+  const now = new Date().toISOString();
+  const nextEntries = entries.map(entry => ({ ...entry, location, updated_at: now }));
+  const changes = entries
+    .map((entry, index) => historyChange(entry, nextEntries[index]))
+    .filter(change => change.location_before !== change.location_after);
+
+  const vault = { ...current, entries: nextEntries };
+  saveVault(vault);
+  if (changes.length) {
+    recordVaultHistory('bulk-location', { source: 'bulk-location', note: `Nova localização: ${location}` }, changes);
+  }
+  return { success: true, moved: changes.length, vault };
+}
+
 export function loadVault() {
   const value = readJson(KEY, EMPTY_VAULT);
   if (!value || typeof value !== 'object') return { ...EMPTY_VAULT };

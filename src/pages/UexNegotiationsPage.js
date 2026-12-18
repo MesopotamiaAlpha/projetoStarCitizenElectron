@@ -739,6 +739,33 @@ function NegotiationThread({ negotiation, onBack, onConsumeArmorStock, onConsume
   );
 }
 
+function NegotiationListCard({ negotiation, readState, onOpen }) {
+  const palette = negotiationColor(negotiation);
+  const counterparty = negotiationCounterparty(negotiation);
+  const localClosure = getNegotiationClosure(negotiation.hash);
+  const apiClosedAt = getNegotiationClosedAt(negotiation);
+  const isLocallyClosed = Boolean(apiClosedAt || localClosure);
+  const unread = isUexChatUnread(negotiation, readState);
+  const initial = counterparty.name.replace(/^@/, '').charAt(0).toUpperCase() || '?';
+  return (
+    <button type="button" onClick={() => onOpen(negotiation)} style={{ position:'relative', overflow:'hidden', width:'100%', textAlign:'left', display:'flex', gap:13, alignItems:'center', padding:'13px 15px 13px 17px', background:`linear-gradient(105deg, ${palette.soft}, var(--bg-card) 42%)`, border:`1px solid ${unread ? 'rgba(251,191,36,0.62)' : 'var(--border-subtle)'}`, borderLeft:`4px solid ${unread ? 'var(--accent-gold)' : palette.accent}`, borderRadius:9, cursor:'pointer', transition:'transform 0.15s, border-color 0.15s, box-shadow 0.15s' }}
+      onMouseEnter={event => { event.currentTarget.style.transform='translateX(2px)'; event.currentTarget.style.borderColor=palette.accent; event.currentTarget.style.boxShadow=`0 5px 18px ${palette.soft}`; }}
+      onMouseLeave={event => { event.currentTarget.style.transform='translateX(0)'; event.currentTarget.style.borderColor=unread?'rgba(251,191,36,0.62)':'var(--border-subtle)'; event.currentTarget.style.boxShadow='none'; }}>
+      <div style={{ width:38, height:38, flexShrink:0, display:'flex', alignItems:'center', justifyContent:'center', borderRadius:'50%', background:palette.soft, border:`1px solid ${palette.accent}66`, color:palette.accent, fontFamily:'Michroma,sans-serif', fontSize:15, fontWeight:800 }}>{initial}</div>
+      <div style={{ flex:1, minWidth:0 }}>
+        <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:5, minWidth:0 }}>
+          <div style={{ flex:1, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', fontSize:13, fontWeight:unread ? 900 : 800, color:'var(--text-primary)' }}>{negotiation.listing_title || 'Item sem título'}</div>
+          {unread && <span title="Mensagem nova não visualizada" style={{ flexShrink:0, display:'inline-flex', alignItems:'center', gap:4, padding:'3px 7px', borderRadius:10, background:'rgba(251,191,36,0.14)', border:'1px solid rgba(251,191,36,0.4)', color:'var(--accent-gold)', fontSize:8, fontWeight:900, textTransform:'uppercase' }}><BellRing size={10}/> Nova</span>}
+          <span style={{ flexShrink:0, padding:'2px 7px', borderRadius:10, background:isLocallyClosed?(localClosure?.status==='success'?'rgba(52,211,153,0.12)':'rgba(251,113,133,0.1)'):'rgba(52,211,153,0.1)', color:isLocallyClosed?(localClosure?.status==='success'?'var(--accent-green)':'var(--accent-red)'):'var(--accent-green)', fontSize:9, fontWeight:800, textTransform:'uppercase' }}>{localClosure?.status==='success' ? 'Concluída' : localClosure?.status==='failed' ? 'Sem sucesso' : apiClosedAt ? 'Encerrada' : 'Ativa'}</span>
+        </div>
+        <div style={{ display:'flex', alignItems:'center', gap:7, flexWrap:'wrap', fontSize:10, color:'var(--text-secondary)' }}><span style={{ color:palette.accent, fontWeight:800 }}>{counterparty.role}: @{counterparty.name.replace(/^@/, '')}</span><span style={{ color:'var(--text-muted)' }}>·</span><span>{negotiationAmount(negotiation)}</span>{negotiation.deal_value !== null && negotiation.deal_value !== undefined && <span style={{ color:'var(--accent-green)', fontWeight:700 }}>· valor acordado</span>}</div>
+        <div style={{ display:'flex', alignItems:'center', gap:8, marginTop:6, fontSize:9, color:'var(--text-muted)' }}><span>{unread ? 'Mensagem nova não visualizada' : 'Chat visualizado'}</span><span>·</span><span>#{String(negotiation.hash || negotiation.id || '').slice(-8)}</span><span>·</span><span>{fmtDate(negotiation.date_modified)}</span></div>
+      </div>
+      <div style={{ alignSelf:'stretch', display:'flex', alignItems:'center', color:palette.accent, fontSize:18, opacity:0.75 }}>›</div>
+    </button>
+  );
+}
+
 export default function UexNegotiationsPage({ targetNegotiationHash = '', onTargetNegotiationConsumed, onConsumeArmorStock, onConsumeInventoryStock }) {
   const [negotiations, setNegotiations] = useState([]);
   const [loading, setLoading]           = useState(false);
@@ -895,54 +922,23 @@ export default function UexNegotiationsPage({ targetNegotiationHash = '', onTarg
             {!loading && negotiations.length > 0 && filteredNegotiations.length === 0 && (
               <div style={{ padding: '28px 14px', color: 'var(--text-muted)', fontSize: 12, textAlign: 'center', background: 'var(--bg-panel)', border: '1px dashed var(--border-subtle)', borderRadius: 8 }}>Nenhuma negociação corresponde ao filtro selecionado.</div>
             )}
-            {filteredNegotiations.map(n => {
-              const palette = negotiationColor(n);
-              const counterparty = negotiationCounterparty(n);
-              const localClosure = getNegotiationClosure(n.hash);
-              const apiClosedAt = getNegotiationClosedAt(n);
-              const isLocallyClosed = Boolean(apiClosedAt || localClosure);
-              const unread = isUexChatUnread(n, readState);
-              const initial = counterparty.name.replace(/^@/, '').charAt(0).toUpperCase() || '?';
-              return (
-                <button key={n.id || n.hash} type="button" onClick={() => openNegotiation(n)} style={{
-                  position:'relative', overflow:'hidden', width:'100%', textAlign:'left', display:'flex', gap:13, alignItems:'center',
-                  padding:'13px 15px 13px 17px', background:`linear-gradient(105deg, ${palette.soft}, var(--bg-card) 42%)`,
-                  border:`1px solid ${unread ? 'rgba(251,191,36,0.62)' : 'var(--border-subtle)'}`, borderLeft:`4px solid ${unread ? 'var(--accent-gold)' : palette.accent}`,
-                  borderRadius:9, cursor:'pointer', transition:'transform 0.15s, border-color 0.15s, box-shadow 0.15s',
-                }}
-                  onMouseEnter={e=>{e.currentTarget.style.transform='translateX(2px)';e.currentTarget.style.borderColor=palette.accent;e.currentTarget.style.boxShadow=`0 5px 18px ${palette.soft}`;}}
-                  onMouseLeave={e=>{e.currentTarget.style.transform='translateX(0)';e.currentTarget.style.borderColor=unread?'rgba(251,191,36,0.62)':'var(--border-subtle)';e.currentTarget.style.boxShadow='none';}}
-                >
-                  <div style={{ width:38, height:38, flexShrink:0, display:'flex', alignItems:'center', justifyContent:'center', borderRadius:'50%', background:palette.soft, border:`1px solid ${palette.accent}66`, color:palette.accent, fontFamily:'Michroma,sans-serif', fontSize:15, fontWeight:800 }}>
-                    {initial}
-                  </div>
-                  <div style={{ flex:1, minWidth:0 }}>
-                    <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:5, minWidth:0 }}>
-                      <div style={{ flex:1, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', fontSize:13, fontWeight:unread ? 900 : 800, color:'var(--text-primary)' }}>{n.listing_title || 'Item sem título'}</div>
-                      <span title={getNegotiationDirectionLabel(n)} style={{ flexShrink:0, padding:'3px 7px', borderRadius:10, background:getNegotiationDirection(n)==='selling'?'rgba(52,211,153,0.13)':'rgba(56,189,248,0.13)', border:`1px solid ${getNegotiationDirection(n)==='selling'?'rgba(52,211,153,0.35)':'rgba(56,189,248,0.35)'}`, color:getNegotiationDirection(n)==='selling'?'var(--accent-green)':'var(--accent-primary)', fontSize:8, fontWeight:900, textTransform:'uppercase' }}>{getNegotiationDirectionLabel(n)}</span>
-                      {unread && <span title="Mensagem nova não visualizada" style={{ flexShrink:0, display:'inline-flex', alignItems:'center', gap:4, padding:'3px 7px', borderRadius:10, background:'rgba(251,191,36,0.14)', border:'1px solid rgba(251,191,36,0.4)', color:'var(--accent-gold)', fontSize:8, fontWeight:900, textTransform:'uppercase', letterSpacing:'0.04em' }}><BellRing size={10}/> Nova</span>}
-                      <span style={{ flexShrink:0, padding:'2px 7px', borderRadius:10, background:isLocallyClosed?(localClosure?.status==='success'?'rgba(52,211,153,0.12)':'rgba(251,113,133,0.1)'):'rgba(52,211,153,0.1)', border:`1px solid ${isLocallyClosed?(localClosure?.status==='success'?'rgba(52,211,153,0.3)':'rgba(251,113,133,0.25)'):'rgba(52,211,153,0.25)'}`, color:isLocallyClosed?(localClosure?.status==='success'?'var(--accent-green)':'var(--accent-red)'):'var(--accent-green)', fontSize:9, fontWeight:800, textTransform:'uppercase' }}>
-                        {localClosure?.status==='success' ? 'Concluída' : localClosure?.status==='failed' ? 'Sem sucesso' : apiClosedAt ? 'Encerrada' : 'Ativa'}
-                      </span>
+            <div style={{ display:'grid', gridTemplateColumns:'repeat(2, minmax(0, 1fr))', gap:14, alignItems:'start' }}>
+              {[
+                { key:'selling', title:'Vendas', subtitle:'Chats de compradores nos seus anúncios', color:'var(--accent-green)', icon:'↑' },
+                { key:'buying', title:'Compras', subtitle:'Chats com vendedores de anúncios', color:'var(--accent-primary)', icon:'↓' },
+              ].map(column => {
+                const columnNegotiations = filteredNegotiations.filter(negotiation => getNegotiationDirection(negotiation) === column.key);
+                return (
+                  <section key={column.key} style={{ minWidth:0, display:'flex', flexDirection:'column', gap:8, padding:12, background:'var(--bg-panel)', border:'1px solid var(--border-subtle)', borderTop:`3px solid ${column.color}`, borderRadius:9 }}>
+                    <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:8, padding:'2px 2px 7px', borderBottom:'1px solid var(--border-subtle)' }}>
+                      <div><div style={{ color:column.color, fontSize:13, fontWeight:900, textTransform:'uppercase', letterSpacing:'0.05em' }}>{column.icon} {column.title}</div><div style={{ marginTop:3, color:'var(--text-muted)', fontSize:9 }}>{column.subtitle}</div></div>
+                      <span style={{ minWidth:24, padding:'4px 7px', borderRadius:10, background:`${column.color}18`, color:column.color, fontSize:11, fontWeight:900, textAlign:'center' }}>{columnNegotiations.length}</span>
                     </div>
-                    <div style={{ display:'flex', alignItems:'center', gap:7, flexWrap:'wrap', fontSize:10, color:'var(--text-secondary)' }}>
-                      <span style={{ color:palette.accent, fontWeight:800 }}>{counterparty.role}: @{counterparty.name.replace(/^@/, '')}</span>
-                      <span style={{ color:'var(--text-muted)' }}>·</span>
-                      <span>{negotiationAmount(n)}</span>
-                      {n.deal_value !== null && n.deal_value !== undefined && <span style={{ color:'var(--accent-green)', fontWeight:700 }}>· valor acordado</span>}
-                    </div>
-                    <div style={{ display:'flex', alignItems:'center', gap:8, marginTop:6, fontSize:9, color:'var(--text-muted)' }}>
-                      <span>{unread ? 'Mensagem nova não visualizada' : 'Chat visualizado'}</span>
-                      <span>·</span>
-                      <span>#{String(n.hash || n.id || '').slice(-8)}</span>
-                      <span>·</span>
-                      <span>{fmtDate(n.date_modified)}</span>
-                    </div>
-                  </div>
-                  <div style={{ alignSelf:'stretch', display:'flex', alignItems:'center', color:palette.accent, fontSize:18, opacity:0.75 }}>›</div>
-                </button>
-              );
-            })}
+                    {columnNegotiations.length === 0 ? <div style={{ padding:'24px 8px', color:'var(--text-muted)', fontSize:11, textAlign:'center' }}>Nenhum chat nesta categoria.</div> : columnNegotiations.map(negotiation => <NegotiationListCard key={negotiation.id || negotiation.hash} negotiation={negotiation} readState={readState} onOpen={openNegotiation} />)}
+                  </section>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>

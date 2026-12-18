@@ -125,15 +125,16 @@ function walletOutAmount(mission) { return isWalletOut(mission) ? Math.abs(Numbe
 function missionAccessCost(mission) {
   const explicit = Math.abs(Number(mission?.access_cost) || 0);
   if (explicit > 0) return explicit;
-  return isWalletOut(mission) || Number(mission?.reward) < 0 ? Math.abs(Number(mission?.reward) || 0) : 0;
+  return Number(mission?.reward) < 0 ? Math.abs(Number(mission?.reward) || 0) : 0;
 }
+function missionCashOutAmount(mission) { return walletOutAmount(mission) + missionAccessCost(mission); }
 function hasPendingAutoReward(mission) {
   const reward = Number(mission?.reward);
   return Boolean(mission?.auto)
     && mission?.auto_reward_status !== 'filled'
     && (!Number.isFinite(reward) || reward === 0);
 }
-function earnedAmount(mission) { return mission?.status === 'Completed' ? (Number(mission.reward) || 0) : 0; }
+function earnedAmount(mission) { return mission?.status === 'Completed' ? Math.max(0, Number(mission.reward) || 0) : 0; }
 function financialDateStr(mission) { return isWalletOut(mission) ? localDateStr(mission.wallet_out_at || mission.created_at) : localDateStr(mission.created_at); }
 function missionBelongsToDate(mission, date) {
   return financialDateStr(mission) === date;
@@ -1722,6 +1723,7 @@ function SelectionSummaryPanel({ selected, missions, onClear }) {
 
   const totalReward    = sel.reduce((a,m) => a+earnedAmount(m), 0);
   const totalWalletOut = sel.reduce((a,m) => a+walletOutAmount(m), 0);
+  const totalAccessCosts = sel.reduce((a,m) => a+missionAccessCost(m), 0);
   const totalTime      = sel.reduce((a,m) => a+(m.timer_elapsed||0), 0);
   const completedN     = sel.filter(m=>m.status==='Completed').length;
   const failedN        = sel.filter(m=>m.status==='Failed').length;
@@ -1761,7 +1763,7 @@ function SelectionSummaryPanel({ selected, missions, onClear }) {
       <div style={{display:'grid',gridTemplateColumns:'repeat(5,1fr)',gap:8,marginBottom:12}}>
         {[
           { label:'Recompensa Total', value:`${ptMoney(totalReward)} aUEC`, color:'var(--accent-gold)', sub: completedN > 0 ? `${ptMoney(earnedCompleted)} concluídas` : null },
-          { label:'Saídas da Carteira', value:`-${ptMoney(totalWalletOut)} aUEC`, color:'var(--accent-red)', sub: totalWalletOut > 0 ? 'pagamentos' : null },
+          { label:'Saídas da Carteira', value:`-${ptMoney(totalWalletOut + totalAccessCosts)} aUEC`, color:'var(--accent-red)', sub: totalWalletOut + totalAccessCosts > 0 ? 'pagamentos e custos' : null },
           { label:'Tempo Total',      value: totalTime > 0 ? fmtDuration(totalTime) : '—',        color:'var(--accent-primary)', sub: totalTime>0&&sel.length>1 ? `~${fmtDuration(Math.round(totalTime/sel.length))}/missão` : null },
           { label:'Concluídas',       value: completedN,  color:'var(--accent-green)',  sub: sel.length > 0 ? `${Math.round(completedN/sel.length*100)}% taxa` : null },
           { label:'Falhas + Bugs',    value: failedN + buggedN, color: failedN+buggedN>0?'var(--accent-red)':'var(--text-muted)', sub: activeN > 0 ? `${activeN} ativa${activeN!==1?'s':''}` : null },
@@ -2289,7 +2291,7 @@ function HistoryTab({ missions, losses, onSave, onDelete, onStatusChange, onCloc
             {monthDatas.map(date=>{
               const dayM=visibleMissions.filter(m=>missionBelongsToDate(m,date));
               const earned=dayM.reduce((a,m)=>a+earnedAmount(m),0);
-              const walletOut=dayM.reduce((a,m)=>a+walletOutAmount(m),0);
+              const walletOut=dayM.reduce((a,m)=>a+missionCashOutAmount(m),0);
               const lost=losses.filter(l=>l.date===date).reduce((a,l)=>a+(Number(l.amount)||0),0);
               const net=earned-walletOut-lost;
               const isSelected=selDay===date;
@@ -2394,7 +2396,7 @@ function StatsTab({ missions, losses, onReset }) {
       const ds=localDateStr(d);
       const dm=missions.filter(m=>missionBelongsToDate(m,ds));
       const earned=dm.reduce((a,m)=>a+earnedAmount(m),0);
-      const walletOut=missions.filter(m=>isWalletOut(m)&&financialDateStr(m)===ds).reduce((a,m)=>a+walletOutAmount(m),0);
+              const walletOut=missions.filter(m=>financialDateStr(m)===ds).reduce((a,m)=>a+missionCashOutAmount(m),0);
       const failed=dm.filter(m=>m.status==='Failed').reduce((a,m)=>a+(Number(m.reward)||0),0);
       const bugged=dm.filter(m=>m.status==='Bugged').reduce((a,m)=>a+(Number(m.reward)||0),0);
       const lost=losses.filter(l=>l.date===ds).reduce((a,l)=>a+(Number(l.amount)||0),0);
@@ -2429,7 +2431,7 @@ function StatsTab({ missions, losses, onReset }) {
   }, [evolutionData]);
 
   const totalEarned =inAlcance.reduce((a,m)=>a+earnedAmount(m),0);
-  const totalWalletOut=missions.filter(m=>isWalletOut(m)&&financialDateStr(m)>=cutdef).reduce((a,m)=>a+walletOutAmount(m),0);
+  const totalWalletOut=inAlcance.reduce((a,m)=>a+missionCashOutAmount(m),0);
   const totalFailed =inAlcance.filter(m=>m.status==='Failed').reduce((a,m)=>a+(Number(m.reward)||0),0);
   const totalBugged =inAlcance.filter(m=>m.status==='Bugged').reduce((a,m)=>a+(Number(m.reward)||0),0);
   const totalLost   =losses.filter(l=>l.date>=cutdef).reduce((a,l)=>a+(Number(l.amount)||0),0);
@@ -2518,7 +2520,7 @@ function StatsTab({ missions, losses, onReset }) {
       <div className="mission-stats-kpi-grid" style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:10,marginBottom:18}}>
         {[
           {l:'Recompensas concluídas', v:`${ptWholeMoney(totalEarned)} aUEC`, c:'var(--accent-green)', s:`${completedN} missões no período`},
-          {l:'Saídas da Carteira',v:`${ptWholeMoney(totalWalletOut)} aUEC`,c:'var(--accent-red)', s:'status saiu da carteira'},
+          {l:'Saídas financeiras',v:`${ptWholeMoney(totalWalletOut)} aUEC`,c:'var(--accent-red)', s:'carteira + custos de acesso'},
           {l:'Perdas Manuais',    v:`${ptWholeMoney(totalLost)} aUEC`, c:'var(--accent-red)', s:'registros de perdas'},
           {l:'Falhas (não recebido)',v:`${ptWholeMoney(totalFailed)} aUEC`, c:'#fb923c', s:'recompensa não creditada'},
           {l:'Bugadas (perdido)', v:`${ptWholeMoney(totalBugged)} aUEC`, c:'#e17055', s:'perda atribuída a bug'},
@@ -2559,7 +2561,7 @@ function StatsTab({ missions, losses, onReset }) {
           <div className="modal-section-title"><DollarSign size={11}/> Resultado Líquido (NET)</div>
           <BarChart data={dailyData} valueKey="net" labelKey="label" color="var(--accent-primary)" height={100}/>
           <div style={{display:'flex',gap:10,marginTop:5,fontSize:10,color:'var(--text-muted)'}}>
-            <span>+{ptMoney(totalEarned)}</span><span style={{color:'var(--accent-red)'}}>-{ptMoney(totalWalletOut)} carteira</span><span style={{color:'var(--accent-red)'}}>-{ptMoney(totalLost)} perdas</span>
+            <span>+{ptMoney(totalEarned)}</span><span style={{color:'var(--accent-red)'}}>-{ptMoney(totalWalletOut)} saídas</span><span style={{color:'var(--accent-red)'}}>-{ptMoney(totalLost)} perdas</span>
             <span style={{color:netTotal>=0?'var(--accent-green)':'var(--accent-red)',fontWeight:700}}>NET: {ptMoney(netTotal)}</span>
           </div>
         </div>

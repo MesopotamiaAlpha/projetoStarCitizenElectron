@@ -878,6 +878,13 @@ function getMockInvAPI() {
       if (idx !== -1) { s.itens[idx] = { ...serializeInventoryItem(item), updated_at: new Date().toISOString() }; save(s); }
       return { success:true };
     },
+    bulkUpdateLocation: async (destination) => {
+      const s = load();
+      const next = { system: destination.system, location_type: destination.location_type, location_name: destination.location_name };
+      s.itens = s.itens.map(item => ({ ...item, ...next, updated_at: new Date().toISOString() }));
+      save(s);
+      return { success:true, moved:s.itens.length, destination:next };
+    },
     delete: async (id) => {
       const s = load();
       s.itens = s.itens.filter(i => i.id !== id);
@@ -1871,6 +1878,10 @@ export default function InventoryPage() {
   const [editItem,     setEditItem]     = useState(null);
   const [showDefaultLocation, setShowDefaultLocation] = useState(false);
   const [defaultLocation, setDefaultLocation] = useState(() => loadInventoryPreferences().defaultDestination);
+  const [showBulkLocation, setShowBulkLocation] = useState(false);
+  const [bulkLocationKey, setBulkLocationKey] = useState('');
+  const [bulkMoving, setBulkMoving] = useState(false);
+  const [bulkMessage, setBulkMessage] = useState(null);
   const [search,       setSearch]       = useState('');
   // Navegação hierárquica
   const [selSystem,    setSelSystem]    = useState(null); // null = tela de sistemas
@@ -1923,6 +1934,24 @@ export default function InventoryPage() {
     else clearInventoryDefaultDestination();
   }
 
+  async function handleBulkLocationMove() {
+    const destination = transferDestinations.find(option => option.key === bulkLocationKey);
+    if (!destination || bulkMoving) return;
+    const total = itensRef.current.length;
+    if (!window.confirm(`Mover a localização de ${total} item(ns) do inventário para "${destination.label}"? Os demais dados serão preservados.`)) return;
+    setBulkMoving(true); setBulkMessage(null);
+    const next = { system: destination.system, location_type: destination.location_type, location_name: destination.location_name };
+    try {
+      const result = await invAPI.bulkUpdateLocation(next);
+      if (!result?.success) throw new Error(result?.error || 'Não foi possível mover as localizações.');
+      saveInventoryDefaultDestination(next); setDefaultLocation(next);
+      const refreshed = await loadData(); publishInventoryUpdate(refreshed);
+      setBulkMessage({ type:'ok', text:`${result.moved || 0} item(ns) movido(s) para ${destination.label}. O local também foi definido como padrão.` });
+    } catch (error) {
+      setBulkMessage({ type:'error', text:error.message || 'Não foi possível mover as localizações.' });
+    } finally { setBulkMoving(false); }
+  }
+
   const invAPI = useMemo(() => {
     if (window.electronAPI) {
       return {
@@ -1931,6 +1960,7 @@ export default function InventoryPage() {
         update:  (i) => window.electronAPI.inventoryUpdate(serializeInventoryItem(i)),
         delete:  (id) => window.electronAPI.inventoryDelete(id),
         getStats:() => window.electronAPI.inventoryGetStats(),
+        bulkUpdateLocation: (destination) => window.electronAPI.inventoryBulkUpdateLocation(destination),
       };
     }
     return getMockInvAPI();
@@ -2177,6 +2207,9 @@ export default function InventoryPage() {
           <button onClick={()=>setShowDefaultLocation(value=>!value)} title="Definir o local preenchido automaticamente em novos itens" style={{display:'flex',alignItems:'center',gap:6,padding:'8px 11px',background:defaultLocation?'rgba(52,211,153,0.09)':'rgba(255,255,255,0.03)',border:`1px solid ${defaultLocation?'rgba(52,211,153,0.35)':'var(--border-subtle)'}`,borderRadius:7,color:defaultLocation?'var(--accent-green)':'var(--text-secondary)',fontFamily:'"Exo 2",sans-serif',fontSize:11,fontWeight:700,cursor:'pointer'}}>
             <MapPin size={13}/> {defaultLocation ? 'Local padrão ativo' : 'Definir local padrão'}
           </button>
+          <button onClick={()=>{setShowBulkLocation(value=>!value);setBulkMessage(null);}} title="Mover todos os itens do inventário para uma nova localização" style={{display:'flex',alignItems:'center',gap:6,padding:'8px 11px',background:'rgba(251,191,36,0.08)',border:'1px solid rgba(251,191,36,0.3)',borderRadius:7,color:'var(--accent-gold)',fontFamily:'"Exo 2",sans-serif',fontSize:11,fontWeight:800,cursor:'pointer',textTransform:'uppercase'}}>
+            <MapPin size={13}/> mover localização padrao em massa
+          </button>
         </div>
       </div>
 
@@ -2198,6 +2231,21 @@ export default function InventoryPage() {
             {transferDestinations.map(option=><option key={option.key} value={option.key}>{option.label}</option>)}
           </select>
           {defaultLocation && <button type="button" onClick={()=>handleDefaultLocationChange('')} style={{display:'inline-flex',alignItems:'center',gap:4,padding:'6px 9px',background:'transparent',border:'1px solid rgba(251,113,133,0.25)',borderRadius:5,color:'var(--accent-red)',cursor:'pointer',fontSize:10,fontWeight:700}}><X size={11}/> Limpar</button>}
+        </div>
+      )}
+
+      {showBulkLocation && (
+        <div style={{margin:'0 24px 12px',padding:'12px 14px',background:'rgba(251,191,36,0.06)',border:'1px solid rgba(251,191,36,0.3)',borderRadius:8,display:'flex',alignItems:'center',gap:10,flexWrap:'wrap'}}>
+          <div style={{flex:'1 1 280px',minWidth:0}}>
+            <div style={{fontSize:10,fontWeight:800,color:'var(--accent-gold)',textTransform:'uppercase',letterSpacing:'0.07em'}}>Mover localização padrao em massa</div>
+            <div style={{fontSize:11,color:'var(--text-secondary)',marginTop:3}}>Atualiza os {itens.length} item(ns) do inventário e define o mesmo local como padrão para novos cadastros.</div>
+          </div>
+          <select value={bulkLocationKey} onChange={event=>setBulkLocationKey(event.target.value)} style={{...SS,flex:'1 1 260px',minWidth:220}}>
+            <option value="">Escolha a nova localização</option>
+            {transferDestinations.map(option=><option key={option.key} value={option.key}>{option.label}</option>)}
+          </select>
+          <button type="button" disabled={!bulkLocationKey || bulkMoving || itens.length === 0} onClick={handleBulkLocationMove} style={{display:'inline-flex',alignItems:'center',gap:5,padding:'7px 10px',background:'rgba(251,191,36,0.13)',border:'1px solid rgba(251,191,36,0.4)',borderRadius:5,color:'var(--accent-gold)',cursor:(!bulkLocationKey||bulkMoving||itens.length===0)?'not-allowed':'pointer',fontSize:10,fontWeight:800,opacity:(!bulkLocationKey||bulkMoving||itens.length===0)?0.5:1}}>{bulkMoving?'Movendo...':'Confirmar mudança'}</button>
+          {bulkMessage && <div style={{width:'100%',fontSize:11,color:bulkMessage.type==='ok'?'var(--accent-green)':'var(--accent-red)'}}>{bulkMessage.text}</div>}
         </div>
       )}
 

@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   inventoryGetAll:    ()           => ipcRenderer.invoke('inventory-get-all'),
   inventoryCreate:    (item)       => ipcRenderer.invoke('inventory-create', item),
   inventoryUpdate:    (item)       => ipcRenderer.invoke('inventory-update', item),
+  inventoryBulkUpdateLocation: (destination) => ipcRenderer.invoke('inventory-bulk-update-location', destination),
   inventoryDelete:    (id)         => ipcRenderer.invoke('inventory-delete', id),
   inventoryGetStats:  ()           => ipcRenderer.invoke('inventory-get-stats'),
   inventoryExportBackup: ()        => ipcRenderer.invoke('inventory-export-backup'),

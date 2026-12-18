@@ -235,13 +235,17 @@ export default function UexNotificationBell({ onNavigate }) {
         ...event,
         kind: 'market-alert',
         key: event.key,
-        dateAdded: event.dateAdded || Date.now(),
+        // O horário da notificação é o momento da detecção; dateAdded é a
+        // data original do anúncio e é exibida separadamente nos detalhes.
+        detectedAt: event.detectedAt || Date.now(),
+        notificationAt: Date.now(),
+        dateAdded: event.dateAdded || event.listingDateAdded || null,
       }));
       if (mapped.length) {
         const knownKeys = new Set(itemsRef.current.map(item => item.key));
         const fresh = mapped.filter(item => !knownKeys.has(item.key));
         if (fresh.length) {
-          commitItems(prev => dedupeNotificationItems([...fresh, ...prev]).sort((a, b) => b.dateAdded - a.dateAdded).slice(0, 80));
+          commitItems(prev => dedupeNotificationItems([...fresh, ...prev]).sort((a, b) => (b.notificationAt || b.detectedAt || 0) - (a.notificationAt || a.detectedAt || 0)).slice(0, 80));
           if (!mutedRef.current) playNotificationSound();
         }
       }
@@ -450,7 +454,7 @@ export default function UexNotificationBell({ onNavigate }) {
                     <div style={{ fontSize: 12, color: 'var(--text-primary)' }}>{item.message}</div>
                   )}
                   <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4, fontFamily: 'Share Tech Mono,monospace' }}>
-                    {timeAgo(item.dateAdded)}
+                    {timeAgo(item.notificationAt || item.detectedAt || item.dateAdded)}
                   </div>
                 </div>
                 <button className="uex-notification-dismiss" onClick={() => handleDismissOne(item.key)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', flexShrink: 0 }}>

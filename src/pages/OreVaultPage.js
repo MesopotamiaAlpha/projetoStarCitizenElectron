@@ -6,7 +6,7 @@ import {
   Gem, Minus, ArrowLeft, Camera, Download, Copy,
   Diamond, Sprout, History
 } from 'lucide-react';
-import { loadVault, addOreEntry, removeOreEntry, adjustOreEntryQuantity, transferOreEntry, wipeVault, loadVaultHistory, clearVaultHistory, auditVaultHistory, loadOreVaultPreferences, saveOreVaultDefaultDestination, clearOreVaultDefaultDestination, ORE_VAULT_PREFERENCES_UPDATED_EVENT, ORE_VAULT_HISTORY_UPDATED_EVENT } from '../data/oreVault';
+import { loadVault, addOreEntry, removeOreEntry, adjustOreEntryQuantity, transferOreEntry, wipeVault, loadVaultHistory, clearVaultHistory, auditVaultHistory, loadOreVaultPreferences, saveOreVaultDefaultDestination, clearOreVaultDefaultDestination, moveAllOreEntriesToLocation, ORE_VAULT_PREFERENCES_UPDATED_EVENT, ORE_VAULT_HISTORY_UPDATED_EVENT } from '../data/oreVault';
 import TransferModal from '../components/TransferModal';
 import { buildManagedLocationOptions, LOCATIONS_UPDATED_EVENT } from '../data/locations';
 import { getOreColor as getSharedOreColor } from '../data/oreColors';
@@ -670,32 +670,44 @@ async function generateVaultImage(summary) {
 
 function ImageOptionsModal({ entries, onClose, onGenerate }) {
   const oreNames = [...new Set(entries.map(entry => entry.ore_name).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  const [oreName, setOreName] = useState(oreNames[0] || '');
-  const qualityOptions = useMemo(() => [...new Set(entries.filter(entry => !oreName || entry.ore_name === oreName).map(entry => String(entry.quality || '—')))].sort((a, b) => a.localeCompare(b, 'pt-BR')), [entries, oreName]);
-  const [selectedQualities, setSelectedQualities] = useState(() => new Set(qualityOptions));
+  const qualityByOre = useMemo(() => Object.fromEntries(oreNames.map(name => [name, [...new Set(entries.filter(entry => entry.ore_name === name).map(entry => String(entry.quality || '—')))].sort((a, b) => a.localeCompare(b, 'pt-BR'))])), [entries, oreNames.join('|')]);
+  const [selectedOres, setSelectedOres] = useState(() => new Set(oreNames.slice(0, 1)));
+  const [selectedQualities, setSelectedQualities] = useState(() => Object.fromEntries(oreNames.map(name => [name, new Set(qualityByOre[name] || [])])));
 
-  useEffect(() => setSelectedQualities(new Set(qualityOptions)), [qualityOptions.join('|')]);
+  useEffect(() => {
+    setSelectedOres(previous => new Set([...previous].filter(name => oreNames.includes(name))));
+    setSelectedQualities(previous => Object.fromEntries(oreNames.map(name => [name, previous[name] ? new Set([...previous[name]].filter(quality => (qualityByOre[name] || []).includes(quality))) : new Set(qualityByOre[name] || [])])));
+  }, [entries, oreNames.join('|')]);
 
-  function toggleQuality(quality) {
-    setSelectedQualities(previous => {
+  function toggleOre(name) {
+    setSelectedOres(previous => {
       const next = new Set(previous);
-      if (next.has(quality)) next.delete(quality); else next.add(quality);
+      if (next.has(name)) next.delete(name); else next.add(name);
       return next;
     });
   }
 
-  const matchingCount = entries.filter(entry => (!oreName || entry.ore_name === oreName) && selectedQualities.has(String(entry.quality || '—'))).length;
+  function toggleQuality(oreName, quality) {
+    setSelectedQualities(previous => {
+      const next = Object.fromEntries(Object.entries(previous).map(([name, values]) => [name, new Set(values)]));
+      if (!next[oreName]) next[oreName] = new Set();
+      if (next[oreName].has(quality)) next[oreName].delete(quality); else next[oreName].add(quality);
+      return next;
+    });
+  }
+
+  const matchingCount = entries.filter(entry => selectedOres.has(entry.ore_name) && selectedQualities[entry.ore_name]?.has(String(entry.quality || '—'))).length;
+  const selection = oreNames.filter(name => selectedOres.has(name)).map(name => ({ oreName: name, qualities: [...(selectedQualities[name] || [])] }));
 
   return (
     <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.82)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1000,padding:20}}>
       <div style={{background:'var(--bg-card)',border:'1px solid var(--border-normal)',borderRadius:12,padding:20,maxWidth:560,width:'100%',maxHeight:'90vh',overflowY:'auto',boxShadow:'0 20px 60px rgba(0,0,0,0.7)'}}>
         <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}><div style={{fontFamily:'Michroma,sans-serif',fontSize:13,fontWeight:700,color:'var(--accent-gold)',display:'flex',alignItems:'center',gap:7}}><Camera size={15}/> GERAR IMAGEM SELETIVA</div><button onClick={onClose} style={{background:'none',border:'1px solid var(--border-subtle)',borderRadius:5,color:'var(--text-secondary)',cursor:'pointer',padding:'4px 8px'}}><X size={13}/></button></div>
-        <div style={{fontSize:11,color:'var(--text-muted)',lineHeight:1.5,marginBottom:14}}>Escolha um minério e marque as qualidades que devem aparecer. Cada lote exibirá quantidade, unidade, local e qualidade.</div>
-        <label style={{display:'block',fontSize:10,fontWeight:800,color:'var(--text-muted)',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:5}}>Minério</label>
-        <select value={oreName} onChange={event => setOreName(event.target.value)} style={{width:'100%',padding:'8px 10px',background:'var(--bg-base)',border:'1px solid var(--border-subtle)',borderRadius:6,color:'var(--text-primary)',fontFamily:'"Exo 2",sans-serif',fontSize:13,marginBottom:14}}>{oreNames.map(name => <option key={name} value={name}>{name}</option>)}</select>
-        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:7}}><label style={{fontSize:10,fontWeight:800,color:'var(--text-muted)',textTransform:'uppercase',letterSpacing:'.08em'}}>Qualidades incluídas</label><div style={{display:'flex',gap:5}}><button type="button" onClick={() => setSelectedQualities(new Set(qualityOptions))} style={{padding:'4px 7px',background:'rgba(56,189,248,.08)',border:'1px solid rgba(56,189,248,.25)',borderRadius:4,color:'var(--accent-primary)',fontSize:9,cursor:'pointer'}}>Todas</button><button type="button" onClick={() => setSelectedQualities(new Set())} style={{padding:'4px 7px',background:'transparent',border:'1px solid var(--border-subtle)',borderRadius:4,color:'var(--text-muted)',fontSize:9,cursor:'pointer'}}>Nenhuma</button></div></div>
-        <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:6,marginBottom:16}}>{qualityOptions.map(quality => <label key={quality} style={{display:'flex',alignItems:'center',gap:7,padding:'8px 9px',background:selectedQualities.has(quality)?'rgba(251,191,36,.1)':'rgba(255,255,255,.025)',border:`1px solid ${selectedQualities.has(quality)?'rgba(251,191,36,.35)':'var(--border-subtle)'}`,borderRadius:6,color:selectedQualities.has(quality)?'var(--accent-gold)':'var(--text-muted)',fontSize:11,cursor:'pointer'}}><input type="checkbox" checked={selectedQualities.has(quality)} onChange={() => toggleQuality(quality)} />★ {quality}</label>)}</div>
-        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8}}><span style={{fontSize:10,color:'var(--text-muted)'}}>{matchingCount} lote(s) serão incluídos</span><button type="button" disabled={!matchingCount} onClick={() => onGenerate({ oreName, qualities: [...selectedQualities] })} style={{display:'flex',alignItems:'center',gap:6,padding:'9px 14px',background:'rgba(255,200,0,.1)',border:'1px solid rgba(255,200,0,.35)',borderRadius:6,color:'var(--accent-gold)',fontWeight:800,fontSize:11,cursor:matchingCount?'pointer':'not-allowed',opacity:matchingCount?1:.5}}><Camera size={13}/> Gerar PNG</button></div>
+        <div style={{fontSize:11,color:'var(--text-muted)',lineHeight:1.5,marginBottom:14}}>Selecione vários minérios e, dentro de cada um, as qualidades que devem aparecer. Cada lote exibirá quantidade, unidade, local e qualidade.</div>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8,marginBottom:7}}><label style={{fontSize:10,fontWeight:800,color:'var(--text-muted)',textTransform:'uppercase',letterSpacing:'.08em'}}>Minérios incluídos</label><div style={{display:'flex',gap:5}}><button type="button" onClick={() => setSelectedOres(new Set(oreNames))} style={{padding:'4px 7px',background:'rgba(56,189,248,.08)',border:'1px solid rgba(56,189,248,.25)',borderRadius:4,color:'var(--accent-primary)',fontSize:9,cursor:'pointer'}}>Todos</button><button type="button" onClick={() => setSelectedOres(new Set())} style={{padding:'4px 7px',background:'transparent',border:'1px solid var(--border-subtle)',borderRadius:4,color:'var(--text-muted)',fontSize:9,cursor:'pointer'}}>Nenhum</button></div></div>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:6,marginBottom:14}}>{oreNames.map(name => <label key={name} style={{display:'flex',alignItems:'center',gap:7,padding:'8px 9px',background:selectedOres.has(name)?'rgba(56,189,248,.1)':'rgba(255,255,255,.025)',border:`1px solid ${selectedOres.has(name)?'rgba(56,189,248,.35)':'var(--border-subtle)'}`,borderRadius:6,color:selectedOres.has(name)?'var(--accent-primary)':'var(--text-muted)',fontSize:11,cursor:'pointer'}}><input type="checkbox" checked={selectedOres.has(name)} onChange={() => toggleOre(name)} />{name}</label>)}</div>
+        {[...selectedOres].map(name => <div key={name} style={{marginBottom:12,padding:10,border:'1px solid var(--border-subtle)',borderRadius:7}}><div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8,marginBottom:7}}><strong style={{fontSize:11,color:'var(--accent-gold)'}}>{name}</strong><div style={{display:'flex',gap:5}}><button type="button" onClick={() => setSelectedQualities(previous => ({...previous, [name]: new Set(qualityByOre[name] || [])}))} style={{padding:'3px 6px',background:'rgba(251,191,36,.08)',border:'1px solid rgba(251,191,36,.25)',borderRadius:4,color:'var(--accent-gold)',fontSize:9,cursor:'pointer'}}>Todas</button><button type="button" onClick={() => setSelectedQualities(previous => ({...previous, [name]: new Set()}))} style={{padding:'3px 6px',background:'transparent',border:'1px solid var(--border-subtle)',borderRadius:4,color:'var(--text-muted)',fontSize:9,cursor:'pointer'}}>Nenhuma</button></div></div><div style={{display:'flex',flexWrap:'wrap',gap:6}}>{(qualityByOre[name] || []).map(quality => <label key={quality} style={{display:'flex',alignItems:'center',gap:5,color:selectedQualities[name]?.has(quality)?'var(--accent-gold)':'var(--text-muted)',fontSize:10,cursor:'pointer'}}><input type="checkbox" checked={selectedQualities[name]?.has(quality) || false} onChange={() => toggleQuality(name, quality)} />★ {quality}</label>)}</div></div>)}
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8}}><span style={{fontSize:10,color:'var(--text-muted)'}}>{matchingCount} lote(s) serão incluídos</span><button type="button" disabled={!matchingCount} onClick={() => onGenerate({ selections: selection })} style={{display:'flex',alignItems:'center',gap:6,padding:'9px 14px',background:'rgba(255,200,0,.1)',border:'1px solid rgba(255,200,0,.35)',borderRadius:6,color:'var(--accent-gold)',fontWeight:800,fontSize:11,cursor:matchingCount?'pointer':'not-allowed',opacity:matchingCount?1:.5}}><Camera size={13}/> Gerar PNG</button></div>
       </div>
     </div>
   );
@@ -812,6 +824,10 @@ export default function OreVaultPage() {
   const [locationsVersion, setLocationsVersion] = useState(0);
   const [oreVaultDefaultDestination, setOreVaultDefaultDestination] = useState(() => loadOreVaultPreferences().defaultDestination);
   const [showOreVaultDefault, setShowOreVaultDefault] = useState(false);
+  const [showBulkLocation, setShowBulkLocation] = useState(false);
+  const [bulkLocationKey, setBulkLocationKey] = useState('');
+  const [bulkMoving, setBulkMoving] = useState(false);
+  const [bulkMessage, setBulkMessage] = useState(null);
 
   useEffect(() => {
     const refreshLocations = () => setLocationsVersion(version => version + 1);
@@ -855,6 +871,25 @@ export default function OreVaultPage() {
     setOreVaultDefaultDestination(next);
     if (next) saveOreVaultDefaultDestination(next);
     else clearOreVaultDefaultDestination();
+  }
+
+  function handleBulkLocationMove() {
+    const destination = transferDestinations.find(option => option.key === bulkLocationKey);
+    if (!destination || bulkMoving) return;
+    const total = (vault.entries || []).length;
+    if (!window.confirm(`Mover a localização de ${total} entrada(s) do Baú de Minério para "${destination.label}"? Quantidades, qualidades e demais dados serão preservados.`)) return;
+    setBulkMoving(true); setBulkMessage(null);
+    const next = { key: destination.key, label: destination.label, system: destination.system, location_type: destination.location_type, location_name: destination.location_name };
+    const result = moveAllOreEntriesToLocation(next);
+    if (!result?.success) setBulkMessage({ type:'error', text: result?.message || 'Não foi possível mover as localizações.' });
+    else {
+      saveOreVaultDefaultDestination(next);
+      setOreVaultDefaultDestination(next);
+      setVault(result.vault);
+      setHistory(loadVaultHistory());
+      setBulkMessage({ type:'ok', text:`${result.moved || 0} entrada(s) movida(s) para ${destination.label}. O local também foi definido como padrão.` });
+    }
+    setBulkMoving(false);
   }
 
   function handleTransfer(entry, destination, quantity) {
@@ -931,10 +966,15 @@ export default function OreVaultPage() {
     window.alert(`Wipe concluído. ${result.removed} entrada(s) foram removida(s) do Baú de Minério.`);
   }
 
-  async function handleGenerateImage({ oreName, qualities } = {}) {
+  async function handleGenerateImage({ selections = [], oreName, qualities } = {}) {
     setGeneratingImg(true);
     try {
-      const selectedEntries = (vault.entries || []).filter(entry => (!oreName || entry.ore_name === oreName) && (!qualities?.length || qualities.includes(String(entry.quality || '—'))));
+      const normalizedSelections = selections.length ? selections : (oreName ? [{ oreName, qualities: qualities || [] }] : []);
+      const selectedByOre = new Map(normalizedSelections.map(selection => [selection.oreName, new Set(selection.qualities || [])]));
+      const selectedEntries = (vault.entries || []).filter(entry => {
+        const selectedQualities = selectedByOre.get(entry.ore_name);
+        return selectedQualities && selectedQualities.has(String(entry.quality || '—'));
+      });
       const imageRows = selectedEntries.map(entry => ({
         name: entry.ore_name,
         displayName: entry.ore_name,
@@ -1056,6 +1096,9 @@ export default function OreVaultPage() {
           <button onClick={handleWipeVault} disabled={totalEntries === 0} data-help="Apaga todas as entradas do Baú de Minério depois de uma confirmação. Use quando ocorrer um wipe no jogo." style={{display:'flex',alignItems:'center',gap:7,padding:'9px 12px',background:totalEntries?'rgba(251,113,133,0.08)':'transparent',border:'1px solid rgba(251,113,133,0.28)',borderRadius:7,color:'var(--accent-red)',fontFamily:'"Exo 2",sans-serif',fontSize:11,fontWeight:800,textTransform:'uppercase',cursor:totalEntries?'pointer':'not-allowed',opacity:totalEntries?1:0.5}}>
             <Trash2 size={13}/> Deu wipe
           </button>
+          <button onClick={()=>{setShowBulkLocation(value=>!value);setBulkMessage(null);}} title="Mover todas as entradas do Baú de Minério para uma nova localização" style={{display:'flex',alignItems:'center',gap:7,padding:'9px 12px',background:'rgba(251,191,36,0.08)',border:'1px solid rgba(251,191,36,0.3)',borderRadius:7,color:'var(--accent-gold)',fontFamily:'"Exo 2",sans-serif',fontSize:11,fontWeight:800,textTransform:'uppercase',cursor:'pointer'}}>
+            <MapPin size={13}/> mover localização padrao em massa
+          </button>
           <button onClick={()=>{setShowForm(true);setEditEntry(null);setPreOre(selOre||null);}} style={{display:'flex',alignItems:'center',gap:7,padding:'9px 16px',background:'rgba(255,200,0,0.1)',border:'1px solid rgba(255,200,0,0.35)',borderRadius:7,color:'var(--accent-gold)',fontFamily:'"Exo 2",sans-serif',fontSize:12,fontWeight:700,textTransform:'uppercase',cursor:'pointer'}}>
             <Plus size={14}/> Adicionar Minério
           </button>
@@ -1079,6 +1122,21 @@ export default function OreVaultPage() {
         <button type="button" onClick={() => setActiveTab('estoque')} style={{padding:'9px 14px',border:'1px solid var(--border-subtle)',borderBottom:activeTab==='estoque'?'2px solid var(--accent-primary)':'1px solid var(--border-subtle)',borderRadius:'7px 7px 0 0',background:activeTab==='estoque'?'rgba(56,189,248,.08)':'transparent',color:activeTab==='estoque'?'var(--accent-primary)':'var(--text-muted)',fontFamily:'"Exo 2",sans-serif',fontSize:11,fontWeight:800,textTransform:'uppercase',cursor:'pointer'}}>Estoque atual</button>
         <button type="button" onClick={() => setActiveTab('qualidades')} style={{padding:'9px 14px',border:'1px solid var(--border-subtle)',borderBottom:activeTab==='qualidades'?'2px solid var(--accent-gold)':'1px solid var(--border-subtle)',borderRadius:'7px 7px 0 0',background:activeTab==='qualidades'?'rgba(251,191,36,.08)':'transparent',color:activeTab==='qualidades'?'var(--accent-gold)':'var(--text-muted)',fontFamily:'"Exo 2",sans-serif',fontSize:11,fontWeight:800,textTransform:'uppercase',cursor:'pointer'}}>Lotes por qualidade</button>
       </div>
+
+      {showBulkLocation && (
+        <div style={{margin:'10px 16px 0',padding:'12px 14px',background:'rgba(251,191,36,0.06)',border:'1px solid rgba(251,191,36,0.3)',borderRadius:8,display:'flex',alignItems:'center',gap:10,flexWrap:'wrap'}}>
+          <div style={{flex:'1 1 280px',minWidth:0}}>
+            <div style={{fontSize:10,fontWeight:800,color:'var(--accent-gold)',textTransform:'uppercase',letterSpacing:'0.07em'}}>Mover localização padrao em massa</div>
+            <div style={{fontSize:11,color:'var(--text-secondary)',marginTop:3}}>Atualiza as {totalEntries} entrada(s) do baú e define o mesmo local como padrão para novos registros.</div>
+          </div>
+          <select value={bulkLocationKey} onChange={event=>setBulkLocationKey(event.target.value)} style={{...SS,flex:'1 1 260px',minWidth:220}}>
+            <option value="">Escolha a nova localização</option>
+            {transferDestinations.map(option=><option key={option.key} value={option.key}>{option.label}</option>)}
+          </select>
+          <button type="button" disabled={!bulkLocationKey || bulkMoving || totalEntries === 0} onClick={handleBulkLocationMove} style={{display:'inline-flex',alignItems:'center',gap:5,padding:'7px 10px',background:'rgba(251,191,36,0.13)',border:'1px solid rgba(251,191,36,0.4)',borderRadius:5,color:'var(--accent-gold)',cursor:(!bulkLocationKey||bulkMoving||totalEntries===0)?'not-allowed':'pointer',fontSize:10,fontWeight:800,opacity:(!bulkLocationKey||bulkMoving||totalEntries===0)?0.5:1}}>{bulkMoving?'Movendo...':'Confirmar mudança'}</button>
+          {bulkMessage && <div style={{width:'100%',fontSize:11,color:bulkMessage.type==='ok'?'var(--accent-green)':'var(--accent-red)'}}>{bulkMessage.text}</div>}
+        </div>
+      )}
 
       <div style={{flex:1,display:'grid',gridTemplateColumns:'240px 1fr',overflow:'hidden'}}>
 

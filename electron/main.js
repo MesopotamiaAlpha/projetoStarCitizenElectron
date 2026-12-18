@@ -1986,19 +1986,32 @@ ipcMain.handle('bp-delete-custom', (event, bpId) => {
   saveDb(); return { success: true };
 });
 
+function normalizeBlueprintImportName(value) {
+  let name = String(value || '').trim();
+  while (/^\[[^\]]+\]\s*/.test(name)) name = name.replace(/^\[[^\]]+\]\s*/, '').trim();
+  return name;
+}
+
+function blueprintNameIdentity(value) {
+  return normalizeBlueprintImportName(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').toLowerCase();
+}
+
 ipcMain.handle('bp-import-scmdb', (event, list) => {
   let imported = 0, updated = 0, enriched = 0, skipped = 0;
   for (const item of (list || [])) {
-    const name = String(item?.name || '').trim();
+    const name = normalizeBlueprintImportName(item?.name);
     const tag = String(item?.scmdb_tag || '').trim();
     if (!name) { skipped++; continue; }
     const existingByTag = tag ? queryOne('SELECT * FROM blueprints WHERE lower(scmdb_tag)=? LIMIT 1', [tag.toLowerCase()]) : null;
-    const existing = existingByTag || queryOne('SELECT * FROM blueprints WHERE lower(name)=? ORDER BY is_default DESC, id ASC LIMIT 1', [name.toLowerCase()]);
+    const existing = existingByTag || queryAll('SELECT * FROM blueprints')
+      .filter(bp => blueprintNameIdentity(bp.name) === blueprintNameIdentity(name))
+      .sort((a, b) => Number(b.is_default) - Number(a.is_default) || Number(a.id) - Number(b.id))[0] || null;
     const catalogEntry = findScmdbCatalogEntry({ tag, name });
     const catalogIngredients = catalogEntry ? buildScmdbIngredients(catalogEntry) : [];
     const currentIngredients = existing ? queryAll('SELECT material_name,quantity,unit,notes FROM blueprint_ingredients WHERE blueprint_id=? ORDER BY id', [existing.id]) : [];
 
     if (existing) {
+      if (existing.name !== name) db.run('UPDATE blueprints SET name=? WHERE id=?', [name, existing.id]);
       // O backup não deve apagar materiais já cadastrados pelo usuário.
       // Quando a blueprint existe no catálogo e está sem materiais, completamos automaticamente.
       if (catalogIngredients.length && currentIngredients.length === 0) {
@@ -2075,31 +2088,38 @@ function restoreBlueprintUserState(bpId, userState = {}) {
 
 ipcMain.handle('bp-import-custom', (event, list) => {
   let imported = 0, updated = 0, skipped = 0;
+  const normalizeImportName = blueprintNameIdentity;
+  const knownBlueprints = queryAll('SELECT * FROM blueprints');
   for (const item of (list || [])) {
-    const name = String(item?.name || '').trim();
+    const name = normalizeBlueprintImportName(item?.name);
     const tag = String(item?.scmdb_tag || '').trim();
     if (!name) { skipped++; continue; }
     const existingByTag = tag ? queryOne('SELECT * FROM blueprints WHERE lower(scmdb_tag)=? LIMIT 1', [tag.toLowerCase()]) : null;
-    const existing = existingByTag || queryOne('SELECT * FROM blueprints WHERE lower(name)=? ORDER BY is_default DESC, id ASC LIMIT 1', [name.toLowerCase()]);
+    const existing = existingByTag || knownBlueprints
+      .filter(bp => normalizeImportName(bp.name) === normalizeImportName(name))
+      .sort((a, b) => Number(b.is_default) - Number(a.is_default) || Number(a.id) - Number(b.id))[0] || null;
     const ingredients = normalizeBlueprintIngredients(item.ingredients);
 
-    if (existing) {
-      replaceBlueprintIngredients(existing.id, ingredients);
-      restoreBlueprintUserState(existing.id, item.userState || {});
+	    if (existing) {
+	      if (existing.name !== name) db.run('UPDATE blueprints SET name=? WHERE id=?', [name, existing.id]);
+	      if (item.preserveIngredients !== true) replaceBlueprintIngredients(existing.id, ingredients);
+	      restoreBlueprintUserState(existing.id, item.userState || {});
       updated++;
       continue;
     }
 
-    const isScmdb = item.source === 'SCMDB' || Boolean(tag);
+	    const isScmdb = item.source === 'SCMDB' || Boolean(tag);
+	    const source = isScmdb ? 'SCMDB' : (item.source === 'STAR_CITIZEN' ? 'STAR_CITIZEN' : '');
     db.run(`INSERT INTO blueprints (name,category,subcategory,manufacturer,item_size,grade,item_class,description,how_to_get,faction,mission_type,patch_added,is_default,notes,source,scmdb_tag,scmdb_url)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
       name, item.category||'Other', item.subcategory||'', item.manufacturer||'',
       item.item_size||'', item.grade||'', item.item_class||'', item.description||'',
       item.how_to_get||'', item.faction||'', item.mission_type||'', item.patch_added||'4.7',
-      isScmdb ? 1 : 0, item.notes||'', isScmdb ? 'SCMDB' : '', tag, item.scmdb_url||'',
+	      isScmdb ? 1 : 0, item.notes||'', source, tag, item.scmdb_url||'',
     ]);
     const bpId = queryOne('SELECT last_insert_rowid() as id').id;
-    replaceBlueprintIngredients(bpId, ingredients);
+    knownBlueprints.push({ id: bpId, name, is_default: 0 });
+	    if (item.preserveIngredients !== true) replaceBlueprintIngredients(bpId, ingredients);
     restoreBlueprintUserState(bpId, item.userState || {});
     imported++;
   }
@@ -2159,7 +2179,7 @@ const UEX_API_ORIGIN = 'https://api.uexcorp.uk';
 const UEX_API_PREFIX = '/2.0/';
 const MAX_UEX_BODY_BYTES = 1024 * 1024;
 
-function uexRequest(endpoint, token, secretKey, method = 'GET', body = null) {
+function uexRequest(endpoint, token, secretKey, method = 'GET', body = null, requestOptions = {}) {
   return new Promise((resolve, reject) => {
     let safeEndpoint;
     try { safeEndpoint = normalizeUexEndpoint(endpoint); } catch (error) { reject(error); return; }
@@ -2182,6 +2202,10 @@ function uexRequest(endpoint, token, secretKey, method = 'GET', body = null) {
         'User-Agent': 'Companheiro-Emoto/1.0',
       }
     };
+    if (requestOptions.cacheMode === 'no-store') {
+      options.headers['Cache-Control'] = 'no-cache, no-store, max-age=0';
+      options.headers.Pragma = 'no-cache';
+    }
     if (bodyStr) options.headers['Content-Length'] = Buffer.byteLength(bodyStr);
     if (token && token.trim()) {
       options.headers['Authorization'] = `Bearer ${token.trim()}`;
@@ -2265,9 +2289,9 @@ ipcMain.handle('uex-test-token', async (event, token) => {
 
 ipcMain.handle('uex-fetch', async (event, payload = {}) => {
   assertTrustedRenderer(event);
-  const { endpoint, token, secretKey } = payload || {};
+  const { endpoint, token, secretKey, cacheMode } = payload || {};
   try {
-    const result = await uexRequest(endpoint, token, secretKey);
+    const result = await uexRequest(endpoint, token, secretKey, 'GET', null, { cacheMode });
     if (result.body && result.body.status === 'ok') {
       return { success: true, data: result.body.data };
     }
@@ -2432,6 +2456,27 @@ ipcMain.handle('inventory-update', (event, item) => {
       safeItem.is_crafted?1:0, safeItem.craft_status, safeItem.craft_materials, safeItem.craft_attachments, safeItem.item_image, safeItem.reservations, safeItem.id]);
   saveDb();
   return { success: true };
+});
+
+ipcMain.handle('inventory-bulk-update-location', (event, destination = {}) => {
+  const system = String(destination.system || '').trim();
+  const locationType = String(destination.location_type || '').trim();
+  const locationName = String(destination.location_name || '').trim();
+  if (!system || !locationType || !locationName) {
+    return { success: false, moved: 0, error: 'Sistema, tipo e nome da localização são obrigatórios.' };
+  }
+  const result = db.exec('SELECT COUNT(*) AS count FROM inventory_items');
+  const moved = Number(result?.[0]?.values?.[0]?.[0] || 0);
+  db.run('BEGIN');
+  try {
+    db.run(`UPDATE inventory_items SET system=?, location_type=?, location_name=?, updated_at=datetime('now')`, [system, locationType, locationName]);
+    db.run('COMMIT');
+    saveDb();
+    return { success: true, moved, destination: { system, location_type: locationType, location_name: locationName } };
+  } catch (error) {
+    try { db.run('ROLLBACK'); } catch (_) {}
+    return { success: false, moved: 0, error: error.message || 'Não foi possível mover as localizações.' };
+  }
 });
 
 ipcMain.handle('inventory-delete', (event, id) => {

@@ -229,6 +229,10 @@ export function listingSellerActivityDays(row, now = Date.now()) {
   return date ? Math.max(0, (now - date) / 86400000) : null;
 }
 
+export function calculateMarketAlertNextCheckAt(checkTimestamp = Date.now(), intervalMinutes = DEFAULT_MARKET_ALERT_INTERVAL_MINUTES) {
+  return Number(checkTimestamp) + clampIntervalMinutes(intervalMinutes) * 60 * 1000;
+}
+
 export function listingStock(row) {
   return numberValue(row?.in_stock, numberValue(row?.stock, 0));
 }
@@ -400,7 +404,7 @@ async function resolveMarketplaceItems(itemName, errors = []) {
 // de uma mesma verificação: serve para anúncios SEM id de item e para a busca ampla (descrição).
 function fetchRecentSellWindow(context) {
   if (!context.recentWindow) {
-    context.recentWindow = uexInsightFetch('marketplace_listings', { operation: 'sell' })
+    context.recentWindow = uexInsightFetch('marketplace_listings', { operation: 'sell' }, { cacheMode: 'no-store' })
       .then(data => ({ rows: unwrapRows(data), error: null }))
       .catch(error => ({ rows: [], error }));
   }
@@ -641,7 +645,7 @@ export function listingMatchesAlert(alert, listing) {
   return true;
 }
 
-function eventFromListing(alert, listing, rank = 0, referencePrice = 0) {
+export function eventFromListing(alert, listing, rank = 0, referencePrice = 0) {
   const quality = listingQuality1000(listing);
   const price = listingPrice(listing);
   const matchReason = alert.itemMode === 'manual'
@@ -677,7 +681,11 @@ function eventFromListing(alert, listing, rank = 0, referencePrice = 0) {
     location: listing.location || listing.terminal_name || '',
     seller: listing.user_username || listing.user_name || '',
     listing,
-    dateAdded: Date.now(),
+    // dateAdded é mantido como alias histórico da publicação. O horário em
+    // que o aplicativo encontrou o anúncio fica exclusivamente em detectedAt.
+    dateAdded: listingDateAddedMs(listing),
+    listingDateAdded: listingDateAddedMs(listing),
+    detectedAt: Date.now(),
   };
 }
 
@@ -755,7 +763,7 @@ export async function fetchMarketListingsForAlert(alert, context = {}) {
   async function fetchItem(id) {
     itemFetches += 1;
     try {
-      addRows(await uexInsightFetch('marketplace_listings', { id_item: id, operation: 'sell' }));
+      addRows(await uexInsightFetch('marketplace_listings', { id_item: id, operation: 'sell' }, { cacheMode: 'no-store' }));
       itemFetchSuccesses += 1;
     } catch (error) {
       // Busca manual tolera a falha de um item (os outros continuam valendo); catálogo mantém o erro.
@@ -811,7 +819,7 @@ export async function checkMarketAlerts({ silent = true, automatic = false } = {
   if (automatic && !settings.automaticEnabled) {
     return { newEvents: [], checkedAt: new Date(checkTimestamp).toISOString(), checkedAlerts: 0, skipped: true, reason: 'A análise automática está desligada.' };
   }
-  const nextCheckAt = settings.automaticEnabled ? checkTimestamp + settings.intervalMinutes * 60 * 1000 : null;
+  const nextCheckAt = settings.automaticEnabled ? calculateMarketAlertNextCheckAt(checkTimestamp, settings.intervalMinutes) : null;
   if (!alerts.length) {
     saveMarketAlertSettings({ lastCheckAt: checkTimestamp, nextCheckAt });
     return { newEvents: [], checkedAt: new Date(checkTimestamp).toISOString(), checkedAlerts: 0 };
