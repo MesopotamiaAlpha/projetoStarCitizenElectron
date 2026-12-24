@@ -64,6 +64,8 @@
 }
 
 .mt-icon-btn:hover { color: var(--text-primary); border-color: var(--border-normal); }
+.mt-icon-btn.is-small { width: 24px; height: 24px; padding: 0; }
+.mt-icon-btn:disabled { cursor: not-allowed; opacity: .35; }
 
 .mt-chip {
   display: inline-flex;
@@ -82,6 +84,29 @@
 
 .mt-chip.is-blue { border-color: rgba(56,189,248,0.3); background: rgba(56,189,248,0.08); color: var(--accent-primary); }
 .mt-chip.is-gold { border-color: rgba(251,191,36,0.35); background: rgba(251,191,36,0.1); color: var(--accent-gold); }
+
+/* Identificação rápida da blueprint, sem competir com nome/qualidade. */
+.mt-blueprint-hint {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  overflow: hidden;
+  border: 1px solid rgba(167,139,250,0.24);
+  border-radius: 4px;
+  background: rgba(167,139,250,0.07);
+  color: #c4b5fd;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.mt-blueprint-hint-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mt-blueprint-hint-more { flex: 0 0 auto; color: var(--text-muted); }
 
 /* ── Seletor de modo de visualização ── */
 .mt-view-switch {
@@ -193,6 +218,12 @@
   font-weight: 800;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.mt-tile .mt-blueprint-hint {
+  max-width: 92%;
+  padding: 1px 4px;
+  font-size: clamp(7px, calc(var(--tile) * 0.052), 9px);
 }
 
 .mt-tile-foot {

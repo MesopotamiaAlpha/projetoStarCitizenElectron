@@ -347,20 +347,23 @@ function makeDefaultLocation(name, index) {
 export const DEFAULT_LOCATIONS = LOCATION_SOURCE_NAMES.map(makeDefaultLocation);
 
 export function normalizeLocation(value, index = 0) {
-  const name = String(value?.name || '').trim();
+  // Compatibilidade com a versão antiga, que podia persistir apenas o nome
+  // do local como string em vez do objeto completo.
+  const name = String(typeof value === 'string' ? value : value?.name || '').trim();
   if (!name) return null;
-  const system = String(value?.system || '').trim() || inferSystem(name);
-  const type = LOCATION_TYPES.includes(value?.type) ? value.type : (String(value?.type || '').trim() || inferType(name));
+  const system = String(typeof value === 'string' ? '' : value?.system || '').trim() || inferSystem(name);
+  const typeValue = typeof value === 'string' ? '' : value?.type || '';
+  const type = LOCATION_TYPES.includes(typeValue) ? typeValue : (String(typeValue).trim() || inferType(name));
   return {
-    id: String(value?.id || `local-${slugify(system)}-${slugify(name)}-${index + 1}`),
+    id: String((typeof value === 'string' ? '' : value?.id) || `local-${slugify(system)}-${slugify(name)}-${index + 1}`),
     name,
     system,
     type,
-    notes: String(value?.notes || ''),
-    active: value?.active !== false,
-    source: value?.source || 'manual',
-    createdAt: value?.createdAt || null,
-    updatedAt: value?.updatedAt || null,
+    notes: String(typeof value === 'string' ? '' : value?.notes || ''),
+    active: typeof value === 'string' ? true : value?.active !== false,
+    source: typeof value === 'string' ? 'legacy' : (value?.source || 'manual'),
+    createdAt: typeof value === 'string' ? null : (value?.createdAt || null),
+    updatedAt: typeof value === 'string' ? null : (value?.updatedAt || null),
   };
 }
 
@@ -384,7 +387,14 @@ export function loadManagedLocations() {
     } catch {}
     return seed;
   }
-  return raw.map(normalizeLocation).filter(Boolean);
+  const normalized = raw.map(normalizeLocation).filter(Boolean);
+  // Evita que uma lista vazia/corrompida deixe todos os seletores sem opções.
+  if (!normalized.length) {
+    const seed = DEFAULT_LOCATIONS.map(normalizeLocation).filter(Boolean);
+    try { localStorage.setItem(LOCATIONS_KEY, JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), locations: seed })); } catch {}
+    return seed;
+  }
+  return normalized;
 }
 
 export function saveManagedLocations(locations) {

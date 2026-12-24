@@ -1,10 +1,11 @@
 // Cofre do Clã — minérios enviados para guarda compartilhada, aguardando entrega ao dono
 // Cofre do Clã — persistência local compartilhada entre a tela e o Dashboard.
 import { readJson, writeJson } from '../utils/storage';
+import { normalizeCargoUnit, normalizeCargoQuantity } from './cargoUnits';
 
 const KEY = 'sc_clan_vault_v1';
 
-export const VAULT_UNITS = ['SCU', 'uSCU', 'unidade'];
+export const VAULT_UNITS = ['SCU', 'cSCU', 'mSCU', 'μSCU', 'unidade'];
 
 export function loadClanVault() {
   const value = readJson(KEY, []);
@@ -25,6 +26,8 @@ export function addClanVaultEntries(entries) {
     usage_history: [],
     date_added: new Date().toISOString(),
     ...e,
+    unit: normalizeCargoUnit(e.unit || 'SCU'),
+    quantity: normalizeCargoQuantity(e.quantity, normalizeCargoUnit(e.unit || 'SCU')),
   }));
   const merged = [...stamped, ...v];
   saveClanVault(merged);
@@ -61,7 +64,7 @@ export function useClanVaultQuantity(id, { amount, used_by, notes }) {
     };
     return {
       ...e,
-      quantity: +(Number(e.quantity) - amt).toFixed(3),
+      quantity: +(Number(e.quantity) - amt).toFixed(9),
       usage_history: [logEntry, ...(e.usage_history || [])],
       updated_at: new Date().toISOString(),
     };

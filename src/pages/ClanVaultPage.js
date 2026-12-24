@@ -5,10 +5,17 @@ import {
   Minus, History, ChevronDown, ChevronUp
 } from 'lucide-react';
 import { loadClanVault, addClanVaultEntries, updateClanVaultEntry, removeClanVaultEntry, useClanVaultQuantity, VAULT_UNITS } from '../data/clanVault';
+import { CARGO_UNITS, cargoToScu, formatCargoNumber, normalizeCargoUnit, normalizeCargoQuantity, cargoInputStep } from '../data/cargoUnits';
 
-const ORE_LIST = ['Quantainium','Bexalite','Taranite','Laranite','Gold','Diamond','Tungsten','Copper','Titanium','Hephaestanite','Dolivine','Aluminum','Corundum','Borase','Agricium','Inert Material','Outro'];
+const ORE_LIST = ['Agricium','Aluminium','Aslarite','Beryl','Bexalite','Borase','Copper','Corundum','Gold','Hephaestanite','Iron','Laranite','Lindinium','Ouratite','Quantainium','Quartz','Riccite','Savrilium','Silicon','Stileron','Taranite','Tin','Titanium','Torite','Tungsten','Carinite','Carinite Pure','Feynmaline','Glacosite','Aphorite','Dolivine','Hadanite','Jaclium','Janalite','Sadaryx','Saldynium','Inert Material','Outro'];
 
-function ptSCU(v) { return Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:0,maximumFractionDigits:3}); }
+function ptSCU(v, maximumFractionDigits = 9) { return formatCargoNumber(v, maximumFractionDigits); }
+function displayQuantity(quantity, unit) {
+  const normalized = normalizeCargoUnit(unit || 'SCU');
+  const amount = normalizeCargoQuantity(quantity, normalized);
+  return { amount, unit:normalized, scu:isCargoDisplayUnit(normalized) ? cargoToScu(amount, normalized) : null };
+}
+function isCargoDisplayUnit(unit) { return CARGO_UNITS.includes(normalizeCargoUnit(unit)); }
 function fmtData(iso) { return iso ? new Date(iso).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '—'; }
 
 const IS = { width:'100%',padding:'7px 10px',background:'var(--bg-base)',border:'1px solid var(--border-subtle)',borderRadius:5,color:'var(--text-primary)',fontFamily:'"Exo 2",sans-serif',fontSize:13,outline:'none' };
@@ -87,7 +94,8 @@ function VaultEntryCard({ entry, onToggleStatus, onDelete, onUseQuantity }) {
   const [useError, setUseError]   = useState('');
   const delivered = entry.status === 'Entregue';
   const history = entry.usage_history || [];
-  const unit = entry.unit || 'SCU';
+  const quantityDisplay = displayQuantity(entry.quantity, entry.unit);
+  const unit = quantityDisplay.unit;
 
   function handleConfirmUse() {
     const amt = parseFloat(String(useAmount).replace(',','.'));
@@ -118,8 +126,9 @@ function VaultEntryCard({ entry, onToggleStatus, onDelete, onUseQuantity }) {
           </div>
         </div>
         <div style={{ textAlign:'right',flexShrink:0 }}>
-          <div style={{ fontFamily:'Michroma,sans-serif',fontSize:16,fontWeight:800,color:delivered?'var(--accent-green)':'var(--accent-gold)' }}>{ptSCU(entry.quantity)}</div>
+          <div style={{ fontFamily:'Michroma,sans-serif',fontSize:16,fontWeight:800,color:delivered?'var(--accent-green)':'var(--accent-gold)' }}>{ptSCU(quantityDisplay.amount)}</div>
           <div style={{ fontSize:9,color:'var(--text-muted)',textTransform:'uppercase' }}>{unit}</div>
+          {quantityDisplay.scu != null && unit !== 'SCU' && <div style={{ fontSize:9,color:'var(--text-secondary)',marginTop:2 }}>{ptSCU(quantityDisplay.scu)} SCU</div>}
         </div>
         <div style={{ display:'flex',gap:5,flexShrink:0 }}>
           <button onClick={()=>{ setShowUse(v=>!v); setShowHist(false); }} title="Registrar uso (reduzir quantidade)"
@@ -151,7 +160,7 @@ function VaultEntryCard({ entry, onToggleStatus, onDelete, onUseQuantity }) {
       {showUse&&(
         <div className="clan-vault-use-form-grid" style={{ marginTop:10,paddingTop:10,borderTop:'1px solid var(--border-subtle)',display:'grid',gridTemplateColumns:'1fr 1.3fr 1.3fr auto',gap:8,alignItems:'end' }}>
           <div><label style={LS}>Quantidade Usada ({unit})</label>
-            <input style={IS} type="number" min="0" max={entry.quantity} step="0.001" value={useAmount} onChange={e=>setUseAmount(e.target.value)} placeholder="0"/>
+            <input style={IS} type="number" min="0" max={entry.quantity} step={cargoInputStep(unit)} value={useAmount} onChange={e=>setUseAmount(e.target.value)} placeholder="0"/>
           </div>
           <div><label style={LS}>Quem Usou</label>
             <input style={IS} value={usedBy} onChange={e=>setUsedBy(e.target.value)} placeholder="Nome do jogador"/>

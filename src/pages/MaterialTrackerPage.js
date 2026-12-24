@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import {
   loadQueue, calcShoppingList, loadMaterialOrder, saveMaterialOrder,
-  dequeueBlueprint, updateQueuedQty, clearCompleted, removeManualMaterial, addManualMaterial,
+  dequeueBlueprint, moveQueuedBlueprint, updateQueuedQty, clearCompleted, removeManualMaterial, addManualMaterial,
   materialKey, normalizeQualityMin, getIngredientQualityMin, getIngredientQualityOperator, qualityRequirementLabel, toBase,
   getBlueprintQueueSummary,
 } from '../data/materialQueue';
@@ -20,8 +20,11 @@ import { INVENTORY_UPDATED_EVENT } from '../data/inventoryEvents';
 import { computeTileLayout, tileDensity, TILE_MIN_SIZE } from '../data/materialTrackerLayout';
 import { normalizeCargoUnit, areCargoUnitsCompatible, isCargoUnit, toCargoBase, fromCargoBase, parseCargoInput, formatCargoNumber, roundCargo } from '../data/cargoUnits';
 import { getOreColor as getSharedOreColor, getOreColorSoft, listKnownMaterialNames } from '../data/oreColors';
+import { getBlueprintLabels } from '../data/materialBlueprintLabels';
 import { readJson, writeJson } from '../utils/storage';
 import '../materialTracker.css';
+
+export { getBlueprintLabels } from '../data/materialBlueprintLabels';
 
 
 // ── Banner de estoque disponível (Baú de Minério + Inventário de Itens) ───────
@@ -281,6 +284,20 @@ function getQualityAccent(value) {
   return { color:'#94a3b8', soft:'rgba(148,163,184,0.12)', border:'rgba(148,163,184,0.34)' };
 }
 
+function BlueprintHint({ item, compact = false }) {
+  const labels = getBlueprintLabels(item);
+  const title = labels.length ? labels.map(label => label.label).join('\n') : 'Material adicionado manualmente, sem blueprint relacionada';
+  const visible = labels.slice(0, compact ? 1 : 2);
+  const extra = labels.length - visible.length;
+  return (
+    <span className="mt-blueprint-hint" title={title} aria-label={title}>
+      <FlaskConical size={compact ? 9 : 10}/>
+      <span className="mt-blueprint-hint-label">{visible.length ? visible.map(label => label.label).join(' · ') : 'Sem blueprint · manual'}</span>
+      {extra > 0 && <span className="mt-blueprint-hint-more">+{extra}</span>}
+    </span>
+  );
+}
+
 // ── Circular progress ring ─────────────────────────────────────────────────────
 function ProgressoRing({ pct, size=48, stroke=5, color='var(--accent-green)' }) {
   const r = (size-stroke*2)/2;
@@ -319,7 +336,7 @@ function MaterialRow({ item, onToggleExpandir, expanded, onVaultChanged, onNotic
         background: isDone ? 'rgba(52,211,153,0.05)' : 'var(--bg-card)',
         border: `1px solid ${isDone ? 'rgba(52,211,153,0.3)' : color+'33'}`,
         borderLeft: `3px solid ${isDone ? 'var(--accent-green)' : color}`,
-        borderRadius:8,overflow:'hidden',transition:'all 0.2s',
+        borderRadius:8,overflow:'hidden',transition:'background-color 0.2s, border-color 0.2s, box-shadow 0.2s',
       }}
     >
       {/* Main row */}
@@ -335,6 +352,7 @@ function MaterialRow({ item, onToggleExpandir, expanded, onVaultChanged, onNotic
             </span>
             {isDone && <span style={{ fontSize:10,fontWeight:700,color:'var(--accent-green)',background:'rgba(52,211,153,0.1)',border:'1px solid rgba(52,211,153,0.3)',padding:'1px 6px',borderRadius:3 }}>✓ COMPLETO</span>}
             <span className="material-quality-badge material-quality-badge-prominent" style={{ fontSize:10,color:quality.color,background:quality.soft,border:`1px solid ${quality.border}`,padding:'2px 7px',borderRadius:4 }}><Star size={9} fill="currentColor"/> {qualityRequirementLabel(item.quality_min, item.quality_operator)}</span>
+            <BlueprintHint item={item}/>
             {isManual && <span style={{ fontSize:9,color:'var(--accent-primary)',background:'rgba(56,189,248,0.08)',border:'1px solid rgba(56,189,248,0.2)',padding:'1px 6px',borderRadius:3,fontWeight:700 }}>MANUAL</span>}
             {item.has_manual && !isManual && <span className="mt-chip is-blue" title="Inclui quantidade adicionada manualmente">+MANUAL</span>}
             {item.applied_total > 0 && <span className="mt-chip is-gold" title="Parte já aplicada em crafts parciais">⚒ {fmtQty(item.applied_total, item.unit)} aplicado</span>}
@@ -390,7 +408,7 @@ function MaterialRow({ item, onToggleExpandir, expanded, onVaultChanged, onNotic
 }
 
 // ── Blueprint queue card com indicador de progresso ──────────────────────────
-function BpQueueCard({ bp, shoppingList, onQtyChange, onRemove, onConsume, onCraft, consuming }) {
+function BpQueueCard({ bp, queueIndex, queueLength, shoppingList, onQtyChange, onMove, onRemove, onConsume, onCraft, consuming }) {
   // Verificar se todos os ingredientes deste BP estão coletados
   const bpMaterials = bp.ingredients || [];
   const totalMats   = bpMaterials.length;
@@ -429,9 +447,12 @@ function BpQueueCard({ bp, shoppingList, onQtyChange, onRemove, onConsume, onCra
             <span style={{ width:`${pct}%`, background:isComplete ? 'var(--accent-green)' : 'var(--accent-gold)' }}/>
           </div>
         </div>
-        <button className="bp-queue-remove" onClick={() => onRemove(bp.bpId)} title="Remover blueprint da fila" aria-label={`Remover ${bp.bpName} da fila`}>
-          <X size={12}/>
-        </button>
+        <div style={{ display:'flex', alignItems:'center', gap:3, flexShrink:0 }}>
+          <span style={{ fontFamily:'Share Tech Mono,monospace', fontSize:10, color:'var(--accent-gold)', minWidth:18, textAlign:'center' }} title={`Prioridade ${queueIndex + 1}`}>#{queueIndex + 1}</span>
+          <button className="mt-icon-btn is-small" disabled={queueIndex === 0} onClick={() => onMove(bp.bpId, 'up')} title="Mover blueprint para cima" aria-label={`Mover ${bp.bpName} para cima`}><ArrowUp size={12}/></button>
+          <button className="mt-icon-btn is-small" disabled={queueIndex === queueLength - 1} onClick={() => onMove(bp.bpId, 'down')} title="Mover blueprint para baixo" aria-label={`Mover ${bp.bpName} para baixo`}><ArrowDown size={12}/></button>
+          <button className="bp-queue-remove" onClick={() => onRemove(bp.bpId)} title="Remover blueprint da fila" aria-label={`Remover ${bp.bpName} da fila`}><X size={12}/></button>
+        </div>
       </div>
 
       <div className="bp-queue-card-footer">
@@ -480,6 +501,10 @@ function QueuePanel({ queue, onAtualizar, shoppingList, onConsumeBlueprint, onCr
     dequeueBlueprint(bpId);
     onAtualizar();
   }
+  function handleMove(bpId, direction) {
+    moveQueuedBlueprint(bpId, direction);
+    onAtualizar();
+  }
 
   if (queue.queuedBlueprints.length === 0) {
     return (
@@ -493,8 +518,8 @@ function QueuePanel({ queue, onAtualizar, shoppingList, onConsumeBlueprint, onCr
 
   return (
     <div style={{ display:'flex',flexDirection:'column',gap:7 }}>
-      {queue.queuedBlueprints.map(bp => (
-        <BpQueueCard key={bp.bpId} bp={bp} shoppingList={shoppingList} onQtyChange={handleQtyChange} onRemove={handleRemove} onConsume={onConsumeBlueprint} onCraft={onCraftBlueprint} consuming={consumingBpId === bp.bpId}/>
+      {queue.queuedBlueprints.map((bp, index) => (
+        <BpQueueCard key={bp.bpId} bp={bp} queueIndex={index} queueLength={queue.queuedBlueprints.length} shoppingList={shoppingList} onQtyChange={handleQtyChange} onMove={handleMove} onRemove={handleRemove} onConsume={onConsumeBlueprint} onCraft={onCraftBlueprint} consuming={consumingBpId === bp.bpId}/>
 
       ))}
     </div>
@@ -726,6 +751,7 @@ function MaterialTile({ item, size, density, onOpen }) {
       <span className="mt-tile-top">
         <span className="mt-tile-name" style={{ color: accent }}>{item.material_name}</span>
         <span className="material-quality-badge mt-tile-quality" style={{ color:quality.color, background:quality.soft, borderColor:quality.border }}>{qualityRequirementLabel(item.quality_min, item.quality_operator)}</span>
+        <BlueprintHint item={item} compact/>
       </span>
       <ProgressoRing pct={pct} size={ring} stroke={Math.max(3, Math.round(ring / 11))} color={accent}/>
       <span className="mt-tile-foot">
@@ -846,6 +872,7 @@ function MaterialTable({ items, sort, onSort, onOpen }) {
                 <td>
                   <div className="mt-cell-flex mt-cell-name">
                     <span style={{ color: isDone ? 'var(--accent-green)' : color }}>{item.material_name}</span>
+                    <BlueprintHint item={item} compact/>
                     {item.has_manual && <span className="mt-chip is-blue">{item.is_manual ? 'MANUAL' : '+MANUAL'}</span>}
                     {item.applied_total > 0 && <span className="mt-chip is-gold" title="Parte já aplicada em crafts parciais">⚒ {fmtQty(item.applied_total, item.unit)}</span>}
                     {item.from_inventory > 0 && <span className="mt-chip is-teal" title="Quantidade contada a partir do Inventário de Itens">INV {fmtQty(item.from_inventory, item.unit)}</span>}

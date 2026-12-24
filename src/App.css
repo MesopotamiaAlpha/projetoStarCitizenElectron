@@ -2917,11 +2917,34 @@ button:not(:disabled):focus-visible, a:focus-visible, input:focus-visible, selec
 
 .material-tracker-row.is-dragging {
   opacity: 0.48;
-  transform: scale(0.995);
+  transform: none !important;
+  filter: none;
+  will-change: auto;
 }
 
 .material-tracker-row.is-drag-over {
   box-shadow: 0 -3px 0 var(--accent-primary), 0 0 18px rgba(56,189,248,0.12);
+}
+
+/* Guia de Mineração — planejador de refino */
+.refinery-planner-filters,
+.refinery-planner-result {
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .refinery-planner-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .refinery-planner-result {
+    grid-template-columns: 22px minmax(0, 1fr) !important;
+  }
+
+  .refinery-planner-result > :nth-child(3),
+  .refinery-planner-result > :nth-child(4) {
+    grid-column: 2;
+  }
 }
 
 .material-drag-handle {

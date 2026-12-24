@@ -1,5 +1,10 @@
-import React, { useState } from 'react';
-import { Pickaxe, Star, Plus, Trash2, Edit3, Save, X, ChevronDown, ChevronUp } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Pickaxe, Star, Plus, Trash2, Edit3, Save, X, ChevronDown, ChevronUp, RefreshCw, FlaskConical, Trophy, Calculator, Clock3, BellRing } from 'lucide-react';
+import { loadUexMiningDB } from '../data/uexMiningDB';
+import { UEX_INSIGHTS_KEYS, fetchRefineryMethods, fetchRefineryYields, fetchRefineryCapacities, loadUexInsight, saveUexInsight } from '../data/uexInsights';
+import { formatCargoNumber, normalizeCargoUnit, parseCargoInput, CARGO_UNITS } from '../data/cargoUnits';
+import { calculateRefineEstimate, filterRefineryYields, isOreOrRawCommodity, refineryCommodityName, refineryTerminalName, sortRefineryRecommendations } from '../data/refineryPlanner';
+import { addRefineryTimer, createRefineryTimer, formatRefineryTimer, getRefineryTimerRemaining, loadRefineryTimers, removeRefineryTimer } from '../data/refineryTimers';
 
 export const DEFAULT_MINEABLE_ORES = [
   { name:'Quantainium', value:7950, rarity:'Raro', locations:['Yela Asteroid Belt','Aaron Halo','Cellin','Daymar'], color:'#34d399', hazardous:true, notes:'Instável — pode explodir. Use laser em baixa potência. Vale a pena pelo alto valor.' },
@@ -494,18 +499,198 @@ function BuildsTab() {
   );
 }
 
+function readRefinerySnapshot() {
+  const snapshot = loadUexInsight(UEX_INSIGHTS_KEYS.refineries, {}) || {};
+  const source = snapshot?.data && !Array.isArray(snapshot.data) ? snapshot.data : snapshot;
+  const rows = value => {
+    if (Array.isArray(value)) return value;
+    if (Array.isArray(value?.data)) return value.data;
+    if (Array.isArray(value?.rows)) return value.rows;
+    if (Array.isArray(value?.results)) return value.results;
+    return [];
+  };
+  return {
+    methods: rows(source?.methods),
+    yields: rows(source?.yields),
+    capacities: rows(source?.capacities),
+    syncedAt: snapshot?.syncedAt || null,
+  };
+}
+
+function PlannerField({ label, children }) {
+  return <label style={{ display:'flex', flexDirection:'column', gap:4, minWidth:0 }}><span style={{ fontSize:9, color:'var(--text-muted)', fontWeight:800, textTransform:'uppercase', letterSpacing:'0.07em' }}>{label}</span>{children}</label>;
+}
+
+function RefineryPlannerTab() {
+  const [snapshot, setSnapshot] = useState(readRefinerySnapshot);
+  const [ore, setOre] = useState('Iron');
+  const [quantity, setQuantity] = useState('');
+  const [unit, setUnit] = useState('SCU');
+  const [terminal, setTerminal] = useState('all');
+  const [method, setMethod] = useState('all');
+  const [sort, setSort] = useState('bonus');
+  const [positiveOnly, setPositiveOnly] = useState(true);
+  const [appliedFilters, setAppliedFilters] = useState({ ore:'Iron', terminal:'all', method:'all', positiveOnly:true, sort:'bonus' });
+  const [price, setPrice] = useState('');
+  const [refineryName, setRefineryName] = useState('');
+  const [durationHours, setDurationHours] = useState('');
+  const [durationMinutes, setDurationMinutes] = useState('');
+  const [timers, setTimers] = useState(loadRefineryTimers);
+  const [now, setNow] = useState(Date.now());
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const update = () => { setNow(Date.now()); setTimers(loadRefineryTimers()); };
+    const interval = window.setInterval(update, 1000);
+    const onCompleted = event => { setNow(Date.now()); setTimers(loadRefineryTimers()); };
+    window.addEventListener('sc_refinery_timer_completed', onCompleted);
+    return () => { window.clearInterval(interval); window.removeEventListener('sc_refinery_timer_completed', onCompleted); };
+  }, []);
+
+  const availableOres = useMemo(() => {
+    const names = new Map();
+    const candidates = [
+      ...DEFAULT_MINEABLE_ORES.map(row => ({ ...row, name:row.name })),
+      ...(loadUexMiningDB().minerals || []),
+      ...snapshot.yields,
+    ];
+    candidates
+      .filter(row => row && !isOreOrRawCommodity(row))
+      .map(refineryCommodityName)
+      .filter(Boolean)
+      .forEach(name => names.set(String(name).toLocaleLowerCase(), String(name)));
+    return [...names.values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [snapshot]);
+
+  const terminalOptions = useMemo(() => [...new Set(snapshot.yields.map(refineryTerminalName).filter(name => name && name !== '—'))].sort((a, b) => a.localeCompare(b, 'pt-BR')), [snapshot.yields]);
+  const methodOptions = useMemo(() => [...new Set(snapshot.yields.map(row => {
+    const id = row?.id_refinery_method ?? row?.refinery_method_id ?? row?.method_id;
+    const found = snapshot.methods.find(item => String(item?.id ?? item?.id_refinery_method ?? item?.method_id ?? '') === String(id));
+    return row?.method_name || row?.refinery_method_name || row?.method || found?.name || found?.method_name || found?.code;
+  }).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR')), [snapshot]);
+
+  const selectedPrice = useMemo(() => {
+    const all = [...DEFAULT_MINEABLE_ORES, ...(loadUexMiningDB().minerals || [])];
+    const target = String(ore).toLocaleLowerCase();
+    const found = all.find(row => String(row.name || row.item_name || '').toLocaleLowerCase() === target);
+    return Number(found?.price_sell ?? found?.price ?? found?.value ?? 0) || 0;
+  }, [ore]);
+  const effectivePrice = Number(price.replace(',', '.')) || selectedPrice;
+
+  const recommendations = useMemo(() => sortRefineryRecommendations(filterRefineryYields({ yields:snapshot.yields, methods:snapshot.methods, ore:appliedFilters.ore, terminal:appliedFilters.terminal, method:appliedFilters.method, positiveOnly:appliedFilters.positiveOnly }), appliedFilters.sort), [snapshot, appliedFilters]);
+  const parsedQuantity = parseCargoInput(quantity, unit);
+
+  async function sync() {
+    setLoading(true); setError('');
+    const [methodsResult, yieldsResult, capacitiesResult] = await Promise.allSettled([fetchRefineryMethods(), fetchRefineryYields(), fetchRefineryCapacities()]);
+    const next = {
+      methods: methodsResult.status === 'fulfilled' ? methodsResult.value : snapshot.methods,
+      yields: yieldsResult.status === 'fulfilled' ? yieldsResult.value : snapshot.yields,
+      capacities: capacitiesResult.status === 'fulfilled' ? capacitiesResult.value : snapshot.capacities,
+    };
+    if (methodsResult.status === 'rejected' && yieldsResult.status === 'rejected') setError('Não foi possível atualizar os dados de refinaria. Verifique a conexão ou sincronize pela tela UEX API (Live).');
+    else saveUexInsight(UEX_INSIGHTS_KEYS.refineries, next, { endpoint:'refineries_methods/refineries_yields/refineries_capacities', ttl:'1d' });
+    setSnapshot({ ...next, syncedAt:new Date().toISOString() });
+    setLoading(false);
+  }
+
+  function searchRefineries() {
+    setAppliedFilters({ ore, terminal, method, positiveOnly, sort });
+    setError('');
+  }
+
+  function startRefining() {
+    const selectedRefinery = refineryName.trim() || (terminal !== 'all' ? terminal : '');
+    const totalMinutes = (Number(durationHours.replace(',', '.')) || 0) * 60 + (Number(durationMinutes.replace(',', '.')) || 0);
+    if (!selectedRefinery) return setError('Informe ou selecione a refinaria onde o minério foi deixado.');
+    if (totalMinutes <= 0) return setError('Informe uma duração maior que zero para o refino.');
+    const timer = createRefineryTimer({ ore, refinery:selectedRefinery, method:method === 'all' ? '' : method, durationMinutes:totalMinutes });
+    if (!timer) return setError('Não foi possível criar o temporizador.');
+    setTimers(addRefineryTimer(timer));
+    setError(''); setDurationHours(''); setDurationMinutes('');
+  }
+
+  return <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
+    <div style={{ padding:'12px 14px', border:'1px solid rgba(52,211,153,0.25)', borderRadius:9, background:'linear-gradient(135deg,rgba(52,211,153,0.09),rgba(56,189,248,0.04))' }}>
+      <div style={{ display:'flex', alignItems:'flex-start', justifyContent:'space-between', gap:10, flexWrap:'wrap' }}>
+        <div><div style={{ display:'flex', alignItems:'center', gap:7, color:'var(--accent-green)', fontSize:12, fontWeight:800, textTransform:'uppercase', letterSpacing:'0.06em' }}><FlaskConical size={15}/> Planejador de Refino</div><div style={{ marginTop:5, color:'var(--text-secondary)', fontSize:11, lineHeight:1.5 }}>Escolha o minério e compare onde o bônus de refino é maior. A estimativa usa os rendimentos sincronizados da UEX e calcula tudo na unidade-base cSCU.</div></div>
+        <button type="button" onClick={sync} disabled={loading} style={{ display:'flex', alignItems:'center', gap:6, padding:'7px 10px', border:'1px solid rgba(52,211,153,0.35)', borderRadius:6, background:'rgba(52,211,153,0.08)', color:'var(--accent-green)', cursor:loading?'wait':'pointer', fontSize:10, fontWeight:800 }}><RefreshCw size={12} className={loading ? 'spin' : ''}/> {loading ? 'Atualizando…' : 'Atualizar dados UEX'}</button>
+      </div>
+    </div>
+
+    <div className="refinery-planner-filters" style={{ display:'grid', gridTemplateColumns:'minmax(150px,1.25fr) minmax(120px,0.8fr) 90px minmax(130px,1fr) minmax(130px,1fr)', gap:8, padding:11, border:'1px solid var(--border-subtle)', borderRadius:8, background:'rgba(0,0,0,0.12)' }}>
+      <PlannerField label="Minério"><select value={ore} onChange={event=>setOre(event.target.value)} style={plannerInputStyle}>{availableOres.map(name=><option key={name} value={name}>{name}</option>)}</select></PlannerField>
+      <PlannerField label="Quantidade"><input value={quantity} onChange={event=>setQuantity(event.target.value)} inputMode="decimal" placeholder="Ex.: 4,5" style={plannerInputStyle}/></PlannerField>
+      <PlannerField label="Unidade"><select value={unit} onChange={event=>setUnit(event.target.value)} style={plannerInputStyle}>{CARGO_UNITS.map(value=><option key={value} value={value}>{value}</option>)}</select></PlannerField>
+      <PlannerField label="Refinaria / terminal"><select value={terminal} onChange={event=>setTerminal(event.target.value)} style={plannerInputStyle}><option value="all">Todas</option>{terminalOptions.map(value=><option key={value} value={value}>{value}</option>)}</select></PlannerField>
+      <PlannerField label="Método"><select value={method} onChange={event=>setMethod(event.target.value)} style={plannerInputStyle}><option value="all">Todos</option>{methodOptions.map(value=><option key={value} value={value}>{value}</option>)}</select></PlannerField>
+      <PlannerField label="Preço de venda refinado (aUEC/SCU)"><input value={price} onChange={event=>setPrice(event.target.value)} inputMode="decimal" placeholder={selectedPrice ? String(selectedPrice) : 'Informe para calcular'} style={plannerInputStyle}/></PlannerField>
+      <PlannerField label="Ordenar por"><select value={sort} onChange={event=>setSort(event.target.value)} style={plannerInputStyle}><option value="bonus">Maior bônus</option><option value="yieldRating">Rating de rendimento</option><option value="speed">Velocidade</option><option value="cost">Custo</option></select></PlannerField>
+      <label style={{ display:'flex', alignItems:'center', gap:6, alignSelf:'end', minHeight:31, color:'var(--text-secondary)', fontSize:10, fontWeight:700 }}><input type="checkbox" checked={positiveOnly} onChange={event=>setPositiveOnly(event.target.checked)}/> Somente com bônus</label>
+      <button type="button" onClick={searchRefineries} style={{ display:'inline-flex', alignItems:'center', justifyContent:'center', gap:6, alignSelf:'end', minHeight:31, padding:'7px 12px', border:0, borderRadius:5, background:'var(--accent-primary)', color:'#06111a', cursor:'pointer', fontSize:10, fontWeight:800 }}><RefreshCw size={12}/> Pesquisar</button>
+    </div>
+
+    {error && <div style={{ padding:'8px 10px', border:'1px solid rgba(251,113,133,0.3)', borderRadius:6, background:'rgba(251,113,133,0.08)', color:'var(--accent-red)', fontSize:11 }}>{error}</div>}
+    <div style={{ padding:'12px 14px', border:'1px solid rgba(167,139,250,0.25)', borderRadius:8, background:'rgba(167,139,250,0.05)' }}>
+      <div style={{ display:'flex', alignItems:'center', gap:7, color:'var(--accent-purple)', fontSize:11, fontWeight:800, textTransform:'uppercase', letterSpacing:'0.06em' }}><Clock3 size={14}/> Temporizador de refino</div>
+      <div style={{ margin:'5px 0 10px', color:'var(--text-muted)', fontSize:10 }}>O contador continua mesmo ao trocar de tela. Ao terminar, o projeto emitirá um aviso.</div>
+      <div style={{ display:'grid', gridTemplateColumns:'minmax(130px,1fr) 80px 80px minmax(150px,1fr) auto', gap:8, alignItems:'end' }}>
+        <PlannerField label="Refinaria utilizada"><input value={refineryName} onChange={event=>setRefineryName(event.target.value)} placeholder={terminal !== 'all' ? terminal : 'Ex.: ARC-L1'} style={plannerInputStyle}/></PlannerField>
+        <PlannerField label="Horas"><input value={durationHours} onChange={event=>setDurationHours(event.target.value)} inputMode="numeric" placeholder="0" style={plannerInputStyle}/></PlannerField>
+        <PlannerField label="Minutos"><input value={durationMinutes} onChange={event=>setDurationMinutes(event.target.value)} inputMode="numeric" placeholder="0" style={plannerInputStyle}/></PlannerField>
+        <div style={{ color:'var(--text-muted)', fontSize:10, paddingBottom:8 }}>Minério: <strong style={{ color:'var(--text-primary)' }}>{ore}</strong>{method !== 'all' && <> · Método: <strong style={{ color:'var(--accent-primary)' }}>{method}</strong></>}</div>
+        <button type="button" onClick={startRefining} style={{ display:'inline-flex', alignItems:'center', justifyContent:'center', gap:6, minHeight:31, padding:'7px 10px', border:0, borderRadius:5, background:'var(--accent-purple)', color:'#fff', cursor:'pointer', fontSize:10, fontWeight:800 }}><Clock3 size={12}/> Iniciar refino</button>
+      </div>
+      {timers.length > 0 && <div style={{ display:'flex', flexDirection:'column', gap:6, marginTop:12 }}>
+        {timers.map(timer => { const remaining = getRefineryTimerRemaining(timer, now); const done = remaining <= 0; return <div key={timer.id} style={{ display:'grid', gridTemplateColumns:'minmax(0,1fr) auto auto', gap:10, alignItems:'center', padding:'8px 10px', border:`1px solid ${done?'rgba(52,211,153,0.42)':'var(--border-subtle)'}`, borderRadius:6, background:done?'rgba(52,211,153,0.08)':'rgba(0,0,0,0.15)' }}>
+          <div style={{ minWidth:0 }}><strong style={{ color:'var(--text-primary)', fontSize:11 }}>{timer.ore}</strong><div style={{ color:'var(--text-muted)', fontSize:9, marginTop:2 }}>{timer.refinery}{timer.method ? ` · ${timer.method}` : ''}</div></div>
+          <div style={{ color:done?'var(--accent-green)':'var(--accent-gold)', fontFamily:'Share Tech Mono,monospace', fontSize:13, fontWeight:800 }}>{done ? <span style={{ display:'inline-flex', alignItems:'center', gap:4 }}><BellRing size={13}/> CONCLUÍDO</span> : formatRefineryTimer(remaining)}</div>
+          <button type="button" onClick={()=>setTimers(removeRefineryTimer(timer.id))} style={{ padding:'5px 7px', border:'1px solid var(--border-subtle)', borderRadius:4, background:'transparent', color:'var(--text-muted)', cursor:'pointer', fontSize:9 }}>{done ? 'Arquivar' : 'Cancelar'}</button>
+        </div>; })}
+      </div>}
+    </div>
+    {!snapshot.yields.length && <div style={{ padding:'28px 18px', textAlign:'center', border:'1px dashed var(--border-subtle)', borderRadius:8, color:'var(--text-muted)', fontSize:11 }}>Nenhum rendimento de refinaria foi sincronizado ainda. Use “Atualizar dados UEX” ou sincronize a seção Refinarias na Inteligência UEX.</div>}
+    {snapshot.yields.length > 0 && !recommendations.length && <div style={{ padding:'28px 18px', textAlign:'center', border:'1px dashed var(--border-subtle)', borderRadius:8, color:'var(--text-muted)', fontSize:11 }}>Nenhuma refinaria encontrada para os filtros atuais.</div>}
+    {recommendations.length > 0 && <div style={{ display:'flex', flexDirection:'column', gap:7 }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:8, color:'var(--text-muted)', fontSize:10 }}><span><strong style={{ color:'var(--text-primary)' }}>{recommendations.length}</strong> opção(ões) para {ore}</span><span>{snapshot.syncedAt ? `Dados: ${new Date(snapshot.syncedAt).toLocaleString('pt-BR')}` : 'Dados locais'}</span></div>
+      {recommendations.slice(0, 50).map((row, index) => {
+        const estimate = calculateRefineEstimate(parsedQuantity, unit, row.bonus, effectivePrice);
+        return <div className="refinery-planner-result" key={`${row.terminal}-${row.method}-${index}`} style={{ display:'grid', gridTemplateColumns:'26px minmax(0,1.3fr) minmax(110px,0.7fr) minmax(170px,1fr)', gap:10, alignItems:'center', padding:'10px 11px', border:`1px solid ${index===0?'rgba(251,191,36,0.38)':'var(--border-subtle)'}`, borderRadius:8, background:index===0?'rgba(251,191,36,0.055)':'rgba(255,255,255,0.025)' }}>
+          <div style={{ color:index===0?'var(--accent-gold)':'var(--text-muted)', fontFamily:'Michroma,sans-serif', fontSize:11, fontWeight:800 }}>{index===0?<Trophy size={15}/>:`#${index+1}`}</div>
+          <div style={{ minWidth:0 }}><div style={{ display:'flex', alignItems:'center', gap:6, flexWrap:'wrap' }}><strong style={{ color:'var(--text-primary)', fontSize:12 }}>{row.terminal}</strong>{index===0&&<span style={{ padding:'1px 5px', borderRadius:3, background:'rgba(251,191,36,0.12)', color:'var(--accent-gold)', border:'1px solid rgba(251,191,36,0.3)', fontSize:8, fontWeight:800 }}>MELHOR BÔNUS</span>}</div><div style={{ marginTop:3, color:'var(--text-muted)', fontSize:10 }}>Método: <strong style={{ color:'var(--accent-primary)' }}>{row.method}</strong></div></div>
+          <div><div style={{ color:'var(--accent-green)', fontFamily:'Share Tech Mono,monospace', fontSize:15, fontWeight:800 }}>+{formatCargoNumber(row.bonus, 2)}%</div><div style={{ color:'var(--text-muted)', fontSize:9 }}>rendimento/bônus</div></div>
+          <div style={{ display:'grid', gridTemplateColumns:'repeat(3,minmax(0,1fr))', gap:7, fontSize:9 }}><span style={{ color:'var(--text-muted)' }}>Saída<strong style={{ display:'block', color:'var(--text-primary)', fontFamily:'Share Tech Mono,monospace', fontSize:11 }}>{parsedQuantity > 0 ? `${formatCargoNumber(estimate.output, 6)} ${normalizeCargoUnit(unit)}` : 'Informe a carga'}</strong></span><span style={{ color:'var(--text-muted)' }}>Total SCU<strong style={{ display:'block', color:'var(--text-primary)', fontFamily:'Share Tech Mono,monospace', fontSize:11 }}>{parsedQuantity > 0 ? `${formatCargoNumber(estimate.outputScu, 6)} SCU` : '—'}</strong></span><span style={{ color:'var(--text-muted)' }}>Valor estimado<strong style={{ display:'block', color:'var(--accent-gold)', fontFamily:'Share Tech Mono,monospace', fontSize:11 }}>{parsedQuantity > 0 && effectivePrice > 0 ? `${formatCargoNumber(estimate.value, 0)} aUEC` : 'Informe preço'}</strong></span></div>
+        </div>;
+      })}
+    </div>}
+    <div style={{ display:'flex', alignItems:'flex-start', gap:7, padding:'8px 10px', border:'1px solid rgba(56,189,248,0.18)', borderRadius:6, background:'rgba(56,189,248,0.04)', color:'var(--text-muted)', fontSize:10, lineHeight:1.45 }}><Calculator size={12} style={{ flexShrink:0, marginTop:1, color:'var(--accent-primary)' }}/><span>O valor é uma estimativa: saída = carga informada + bônus percentual da UEX. O preço usado é o valor refinado informado por você ou o preço local disponível. Custos, impostos e perdas não estão incluídos.</span></div>
+  </div>;
+}
+
+const plannerInputStyle = { width:'100%', boxSizing:'border-box', padding:'7px 8px', border:'1px solid var(--border-subtle)', borderRadius:5, background:'var(--bg-base)', color:'var(--text-primary)', fontFamily:'"Exo 2",sans-serif', fontSize:11, outline:'none' };
+
 export default function MiningPage() {
+  const [tab, setTab] = useState('builds');
   return (
     <div style={{ display:'flex',flexDirection:'column',height:'100%',overflow:'hidden' }}>
       <div className="page-header">
         <div>
           <div className="page-title">GUIA DE MINERAÇÃO</div>
-          <div className="page-subtitle">Builds de nave para registrar as peças equipadas</div>
+          <div className="page-subtitle">Configurações de mineração, bônus de refino e estimativa de saída</div>
         </div>
       </div>
       <div className="page-body">
-        <BuildsTab />
+        <div style={{ display:'flex', gap:6, marginBottom:12, borderBottom:'1px solid var(--border-subtle)', flexWrap:'wrap' }}>
+          <button type="button" onClick={()=>setTab('builds')} style={miningTabStyle(tab==='builds')}><Pickaxe size={13}/> Builds de Mineração</button>
+          <button type="button" onClick={()=>setTab('refinery')} style={miningTabStyle(tab==='refinery')}><FlaskConical size={13}/> Planejador de Refino</button>
+        </div>
+        {tab === 'refinery' ? <RefineryPlannerTab /> : <BuildsTab />}
       </div>
     </div>
   );
+}
+
+function miningTabStyle(active) {
+  return { display:'inline-flex', alignItems:'center', gap:6, padding:'8px 11px', marginBottom:-1, border:'1px solid transparent', borderBottom:`2px solid ${active?'var(--accent-green)':'transparent'}`, borderRadius:'6px 6px 0 0', background:active?'rgba(52,211,153,0.08)':'transparent', color:active?'var(--accent-green)':'var(--text-muted)', cursor:'pointer', fontFamily:'"Exo 2",sans-serif', fontSize:11, fontWeight:800 };
 }

@@ -50,6 +50,7 @@ import { planInventoryStockConsumption } from './data/inventoryStockConsumption'
 import { publishInventoryUpdate } from './data/inventoryEvents';
 import { loadQueue, calcShoppingList } from './data/materialQueue';
 import { loadVault } from './data/oreVault';
+import { loadRefineryTimers, markRefineryTimerNotified, getRefineryTimerRemaining } from './data/refineryTimers';
 
 /* ── Mock API (browser fallback) ─────────────────────────────────────────── */
 function buildMockAPI() {
@@ -342,6 +343,25 @@ const NAV_COLLAPSE_KEY = 'sc_nav_collapsed_groups_v1';
 const SIDEBAR_COLLAPSED_KEY = 'sc_sidebar_collapsed_v1';
 const PAGE_HEADER_COLLAPSED_KEY = 'sc_page_header_collapsed_v1';
 
+function RefineryTimerMonitor() {
+  useEffect(() => {
+    const check = () => loadRefineryTimers().forEach(timer => {
+      if (getRefineryTimerRemaining(timer) > 0 || timer.notified) return;
+      markRefineryTimerNotified(timer.id);
+      window.dispatchEvent(new CustomEvent('sc_refinery_timer_completed', { detail: timer }));
+      if (typeof window.Notification === 'function') {
+        const notify = () => new window.Notification('Refino concluído', { body: `${timer.ore} terminou na refinaria ${timer.refinery}.` });
+        if (window.Notification.permission === 'granted') notify();
+        else if (window.Notification.permission === 'default') window.Notification.requestPermission().then(permission => { if (permission === 'granted') notify(); }).catch(() => {});
+      }
+    });
+    check();
+    const interval = window.setInterval(check, 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+  return null;
+}
+
 export default function App() {
   const [activePage, setActivePage] = useState('dashboard');
   const [pendingNegotiationHash, setPendingNegotiationHash] = useState('');
@@ -617,6 +637,7 @@ export default function App() {
 
   return (
     <div className={`app ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${pageHeaderCollapsed ? 'page-header-collapsed' : ''} visual-mode-${visualMode}`}>
+      <RefineryTimerMonitor />
       <VisualEffectsLayer mode={visualMode} activePage={activePage} />
       <BorderGlowController mode={visualMode} />
       <CardNavEnhancer mode={visualMode} />
@@ -660,12 +681,12 @@ export default function App() {
           })}
         </nav>
         <div className="sidebar-footer">
-          <button className="visual-mode-toggle" type="button" onClick={cycleVisualMode} title="Alternar efeitos visuais da versão 3.6.5" aria-label={`Efeitos visuais: ${visualMode}`}>
+          <button className="visual-mode-toggle" type="button" onClick={cycleVisualMode} title="Alternar efeitos visuais da versão 3.8.1" aria-label={`Efeitos visuais: ${visualMode}`}>
             <span className="visual-mode-dot" />
             <span>{visualMode === 'off' ? 'Efeitos desligados' : visualMode === 'economic' ? 'Efeitos econômicos' : 'Efeitos imersivos'}</span>
           </button>
           {ENABLE_FX_DIAGNOSTICS && <VisualEffectsDiagnostics mode={visualMode} activePage={activePage} />}
-          <span className="version-badge">v3.6.5</span>
+          <span className="version-badge">v3.8.1</span>
         </div>
       </aside>
 

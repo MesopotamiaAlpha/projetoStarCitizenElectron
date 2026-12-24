@@ -1213,7 +1213,7 @@ function CatalogItemCard({ item, sales, itemSales: indexedItemSales, inventorySu
                   <div style={{ fontSize:9, fontWeight:700, color:'var(--text-muted)', textTransform:'uppercase', letterSpacing:'0.08em', marginBottom:6 }}>Vendas Registradas</div>
                   {itemSales.slice(0,5).map(s => (
                     <div key={s.id} style={{ display:'flex', justifyContent:'space-between', fontSize:11, padding:'3px 0', borderBottom:'1px solid var(--border-subtle)', color:'var(--text-secondary)' }}>
-                      <span>{ptDate(s.date)}{s.buyer?` → ${s.buyer}`:''}{s.is_additional_sale_item ? ' · item adicional' : ''}{s.qty > 1 ? ` · ×${s.qty}` : ''}</span>
+                      <span>{ptDate(s.date)}{s.buyer?` → ${s.buyer}`:''}</span>
                       <span style={{ fontFamily:'Share Tech Mono,monospace', color:'var(--accent-green)', fontWeight:700 }}>{ptMoney(s.total_revenue)} aUEC</span>
                     </div>
                   ))}
@@ -1254,19 +1254,10 @@ function MyItemsTab({ catalog, sales, trendData, trendDataFetchedAt, inventoryIt
     const map = new Map();
     for (const sale of sales) {
       if (sale.type !== 'sold') continue;
-      const entries = [{ sale, title: sale.title, quantity: sale.qty, total: sale.total_revenue }];
-      (Array.isArray(sale.additional_items) ? sale.additional_items : []).forEach((item, index) => {
-        entries.push({
-          sale: { ...sale, id: `${sale.id}-additional-${index}`, title: item.title, qty: item.quantity, total_revenue: item.total, is_additional_sale_item: true, parent_sale_id: sale.id },
-          title: item.title,
-        });
-      });
-      entries.forEach(({ sale: entry, title }) => {
-        const key = String(title || '').trim().toLowerCase();
-        if (!key) return;
-        if (!map.has(key)) map.set(key, []);
-        map.get(key).push(entry);
-      });
+      const key = String(sale.title || '').trim().toLowerCase();
+      if (!key) continue;
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(sale);
     }
     return map;
   }, [sales]);
@@ -1520,17 +1511,6 @@ function SaleDetailsModal({ sale, onClose, onSave }) {
                   </div>
                 ))}
               </div>
-              {Array.isArray(sale.additional_items) && sale.additional_items.length > 0 && (
-                <div style={{ marginTop:12, padding:'10px 12px', background:'rgba(167,139,250,0.06)', border:'1px solid rgba(167,139,250,0.24)', borderRadius:7 }}>
-                  <div style={{ color:'var(--accent-purple)', fontSize:10, fontWeight:800, textTransform:'uppercase', letterSpacing:'0.06em', marginBottom:7 }}>Itens adicionais da mesma negociação</div>
-                  {sale.additional_items.map((item, index) => (
-                    <div key={`${item.listingId || item.title}-${index}`} style={{ display:'flex', justifyContent:'space-between', gap:10, padding:'5px 0', borderBottom:index < sale.additional_items.length - 1 ? '1px solid var(--border-subtle)' : 'none', fontSize:11 }}>
-                      <span style={{ color:'var(--text-secondary)' }}>{item.title} · {item.quantity}× {ptMoney(item.unitPrice)} aUEC</span>
-                      <strong style={{ color:'var(--accent-purple)', fontFamily:'Share Tech Mono,monospace', whiteSpace:'nowrap' }}>{ptMoney(item.total)} aUEC</strong>
-                    </div>
-                  ))}
-                </div>
-              )}
               {sale.notes && <div style={{ marginTop:12, padding:'10px 12px', background:'rgba(255,255,255,0.03)', border:'1px solid var(--border-subtle)', borderRadius:6, color:'var(--text-secondary)', fontSize:12, lineHeight:1.5, whiteSpace:'pre-wrap' }}><strong style={{ color:'var(--text-muted)', fontSize:10, textTransform:'uppercase', letterSpacing:'0.06em' }}>Notas</strong><div style={{ marginTop:5 }}>{sale.notes}</div></div>}
               {technicalRows.length > 0 && (
                 <details style={{ marginTop:12 }}>
@@ -1671,7 +1651,6 @@ function SalesTab({ sales, onDelete, onUpdate }) {
                     {s.quality !== null && s.quality !== undefined && String(s.quality).trim() !== '' && Number(s.quality) > 0 && <span style={{ marginLeft:8, color:'var(--accent-gold)' }}>★ {s.quality}</span>}
                     {s.buyer && <span style={{ marginLeft:8 }}>→ {s.buyer}</span>}
                     {s.notes && <span style={{ marginLeft:8, fontStyle:'italic' }}>{s.notes}</span>}
-                    {Array.isArray(s.additional_items) && s.additional_items.length > 0 && <span style={{ marginLeft:8, color:'var(--accent-purple)' }}>+ {s.additional_items.length} item(ns) adicional(is)</span>}
                   </div>
                 </div>
                 {s.type === 'sold' && (
@@ -1703,10 +1682,29 @@ function SalesTab({ sales, onDelete, onUpdate }) {
 }
 
 // ── Tab: Tendências do Mercado ────────────────────────────────────────────────
+function trendDemandLabel(negotiations, listings) {
+  const activity = Number(negotiations) || 0;
+  const supply = Number(listings) || 0;
+  const ratio = supply > 0 ? activity / supply : activity > 0 ? 2 : 0;
+  if (activity >= 20 || ratio >= 1) return { label:'Alta', color:'var(--accent-green)' };
+  if (activity >= 5 || ratio >= 0.35) return { label:'Média', color:'var(--accent-gold)' };
+  return { label:'Baixa', color:'var(--text-muted)' };
+}
+
+function trendPriceReading(avgSell, ownPrice) {
+  if (!avgSell) return { label:'Sem preço', color:'var(--text-muted)' };
+  if (!ownPrice) return { label:'Sem preço local', color:'var(--text-muted)' };
+  const delta = ((ownPrice - avgSell) / avgSell) * 100;
+  if (delta <= -5) return { label:'Abaixo do mercado', color:'var(--accent-green)' };
+  if (delta >= 5) return { label:'Acima do mercado', color:'var(--accent-red)' };
+  return { label:'Competitivo', color:'var(--accent-primary)' };
+}
+
 function TrendsTab({ catalog, trendData, trendDataFetchedAt, loading, onRefresh }) {
   const [search, setSearch] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [sortBy, setSortBy] = useState('variation_desc');
+  const [stockFilter, setStockFilter] = useState('all');
   const [filters, setFilters] = useState({
     avgSellMin:'', avgSellMax:'', monthAvgMin:'', monthAvgMax:'',
     minSellMin:'', minSellMax:'', maxSellMin:'', maxSellMax:'',
@@ -1721,14 +1719,19 @@ function TrendsTab({ catalog, trendData, trendDataFetchedAt, loading, onRefresh 
 
   const myItems = useMemo(() => {
     if (!Array.isArray(trendData) || trendData.length === 0 || catalog.length === 0) return [];
-    return catalog.map(item => {
+    const rows = catalog.map(item => {
       const trend = findMarketTrendForItem(item, trendData);
       if (!trend) return null;
       const avgSell = toMetricNumber(trend.price_avg_sell);
       const monthAvg = toMetricNumber(trend.price_avg_month_sell);
       const variation = monthAvg > 0 ? ((avgSell - monthAvg) / monthAvg) * 100 : null;
-      const recommended = avgSell > 0 ? Math.round(avgSell * 0.95) : null;
+      const recommended = avgSell > 0 ? Math.round(avgSell * 0.98) : null;
+      const discountRecommended = avgSell > 0 ? Math.round(avgSell * 0.90) : null;
       const ownPrice = toMetricNumber(item.price);
+      const listings = toMetricNumber(trend.listings_count_sell);
+      const negotiations = toMetricNumber(trend.negotiations_count);
+      const hasStockValue = item.in_stock !== null && item.in_stock !== undefined && String(item.in_stock).trim() !== '';
+      const isSoldOut = Number(item.is_sold_out) === 1 || (hasStockValue && toMetricNumber(item.in_stock) <= 0);
       const directListingUrl = [item.listing_url, item.listingUrl, item.url, item.link, item.source_listing_url]
         .map(value => String(value || '').trim())
         .find(value => /^https?:\/\//i.test(value));
@@ -1742,13 +1745,31 @@ function TrendsTab({ catalog, trendData, trendDataFetchedAt, loading, onRefresh 
         monthAvg,
         minSell: toMetricNumber(trend.price_min_sell),
         maxSell: toMetricNumber(trend.price_max_sell),
-        listings: toMetricNumber(trend.listings_count_sell),
-        negotiations: toMetricNumber(trend.negotiations_count),
+        listings,
+        negotiations,
         variation,
         recommended,
+        discountRecommended,
         priceDiff: recommended && ownPrice ? recommended - ownPrice : null,
+        demandRatio: listings > 0 ? negotiations / listings : negotiations > 0 ? 2 : 0,
+        demand: trendDemandLabel(negotiations, listings),
+        priceReading: trendPriceReading(avgSell, ownPrice),
+        isSoldOut,
       };
     }).filter(Boolean);
+    return rows.map(row => ({
+      ...row,
+      // Pontuação absoluta: não depende de qual outro item está no catálogo.
+      // Negociações, conversão de demanda, tendência e estoque têm pesos
+      // separados para que um item com muita atividade não seja classificado
+      // como baixa prioridade apenas por comparação relativa.
+      focusScore: Math.round(Math.min(100,
+        Math.min(35, row.negotiations / 100 * 35)
+        + Math.min(25, row.demandRatio / 5 * 25)
+        + Math.min(25, Math.max(0, ((row.variation || 0) + 10) / 20 * 25))
+        + (row.isSoldOut ? 0 : 15),
+      )),
+    }));
   }, [catalog, trendData]);
 
   const setFilter = (key, value) => setFilters(previous => ({ ...previous, [key]: value }));
@@ -1762,7 +1783,9 @@ function TrendsTab({ catalog, trendData, trendDataFetchedAt, loading, onRefresh 
     const query = search.trim().toLowerCase();
     const list = myItems.filter(row => {
       const matchesSearch = !query || row.item.title?.toLowerCase().includes(query) || row.trend.item_name?.toLowerCase().includes(query);
+      const matchesStock = stockFilter === 'all' || (stockFilter === 'available' && !row.isSoldOut) || (stockFilter === 'sold_out' && row.isSoldOut);
       return matchesSearch
+        && matchesStock
         && withinRange(row.avgSell, filters.avgSellMin, filters.avgSellMax)
         && withinRange(row.monthAvg, filters.monthAvgMin, filters.monthAvgMax)
         && withinRange(row.minSell, filters.minSellMin, filters.minSellMax)
@@ -1779,9 +1802,9 @@ function TrendsTab({ catalog, trendData, trendDataFetchedAt, loading, onRefresh 
       const bValue = b[metricKey] === null ? Number.NEGATIVE_INFINITY : b[metricKey];
       return (aValue - bValue) * direction;
     });
-  }, [myItems, search, filters, sortBy]);
+  }, [myItems, search, filters, sortBy, stockFilter]);
 
-  const activeFilterCount = Object.values(filters).filter(value => value !== '').length;
+  const activeFilterCount = Object.values(filters).filter(value => value !== '').length + (stockFilter === 'all' ? 0 : 1);
   const [expandedItemId, setExpandedItemId] = useState(null);
   const [referenceAds, setReferenceAds] = useState({});
   const [referenceLoadingId, setReferenceLoadingId] = useState(null);
@@ -1805,8 +1828,13 @@ function TrendsTab({ catalog, trendData, trendDataFetchedAt, loading, onRefresh 
     try {
       const response = await uexFetch(`marketplace_listings?id_item=${encodeURIComponent(itemId)}&operation=sell`);
       const data = Array.isArray(response) ? response : Array.isArray(response?.data) ? response.data : [];
-      const references = data
-        .filter(ad => String(ad?.id_item ?? '') === String(itemId) && String(ad?.operation || 'sell').toLowerCase() === 'sell' && Number(ad?.is_sold_out) !== 1 && String(ad?.id ?? '') !== String(row.item.id))
+      const activeListings = data
+        .filter(ad => String(ad?.id_item ?? '') === String(itemId) && String(ad?.operation || 'sell').toLowerCase() === 'sell' && Number(ad?.is_sold_out) !== 1 && String(ad?.id ?? '') !== String(row.item.id));
+      const ownQuality = Number(row.item?.quality);
+      const sameQualityListings = Number.isFinite(ownQuality) && ownQuality > 0
+        ? activeListings.filter(ad => Number(ad?.quality) === ownQuality)
+        : [];
+      const references = (sameQualityListings.length > 0 ? sameQualityListings : activeListings)
         .sort((a, b) => Number(a?.price || 0) - Number(b?.price || 0))
         .slice(0, 3);
       setReferenceAds(previous => ({ ...previous, [key]: references }));
@@ -1832,7 +1860,14 @@ function TrendsTab({ catalog, trendData, trendDataFetchedAt, loading, onRefresh 
           <option value="avgSell_asc">Menor média atual</option>
           <option value="listings_desc">Mais anúncios ativos</option>
           <option value="negotiations_desc">Mais negociações</option>
+          <option value="focusScore_desc">Maior foco recomendado</option>
+          <option value="demandRatio_desc">Maior demanda por anúncio</option>
           <option value="name_asc">Nome A-Z</option>
+        </select>
+        <select value={stockFilter} onChange={e=>setStockFilter(e.target.value)} title="Filtrar pela disponibilidade do seu estoque" style={{ padding:'7px 24px 7px 8px', background:'var(--bg-base)', border:`1px solid ${stockFilter === 'available' ? 'rgba(52,211,153,0.45)' : 'var(--border-subtle)'}`, borderRadius:5, color:stockFilter === 'available' ? 'var(--accent-green)' : 'var(--text-primary)', fontSize:11, outline:'none' }}>
+          <option value="all">Todos os estoques</option>
+          <option value="available">Somente em estoque</option>
+          <option value="sold_out">Somente esgotados</option>
         </select>
         <button onClick={() => setFiltersOpen(value => !value)} style={{ display:'flex', alignItems:'center', gap:5, padding:'7px 10px', background:activeFilterCount ? 'rgba(251,191,36,0.12)' : 'rgba(56,189,248,0.06)', border:`1px solid ${activeFilterCount ? 'rgba(251,191,36,0.35)' : 'var(--border-subtle)'}`, borderRadius:5, color:activeFilterCount ? 'var(--accent-gold)' : 'var(--accent-primary)', cursor:'pointer', fontSize:11, fontWeight:700 }}>
           <Filter size={11}/> Filtros {activeFilterCount ? `(${activeFilterCount})` : ''}
@@ -1845,6 +1880,12 @@ function TrendsTab({ catalog, trendData, trendDataFetchedAt, loading, onRefresh 
       <div style={{ marginBottom:10, fontSize:10, color:'var(--text-muted)' }}>
         Fonte: <strong style={{ color:'var(--accent-primary)' }}>UEX · marketplace_trends</strong> · {trendDataFetchedAt ? `snapshot consultado em ${ptDate(trendDataFetchedAt)}` : 'snapshot ainda não consultado'} · cache informado pela UEX: até 1h.
       </div>
+      {myItems.length > 0 && <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(170px,1fr))', gap:8, marginBottom:12 }}>
+        <div style={{ padding:'10px 11px', border:'1px solid rgba(52,211,153,0.25)', background:'rgba(52,211,153,0.06)', borderRadius:7 }}><div style={{ color:'var(--text-muted)', fontSize:9, textTransform:'uppercase', fontWeight:800 }}>Prioridade de venda</div><strong style={{ display:'block', marginTop:4, color:'var(--accent-green)', fontSize:17 }}>{myItems.filter(row => row.focusScore >= 60).length}</strong><small style={{ color:'var(--text-muted)', fontSize:9 }}>demanda e tendência favoráveis</small></div>
+        <div style={{ padding:'10px 11px', border:'1px solid rgba(251,191,36,0.25)', background:'rgba(251,191,36,0.06)', borderRadius:7 }}><div style={{ color:'var(--text-muted)', fontSize:9, textTransform:'uppercase', fontWeight:800 }}>Preço em alta</div><strong style={{ display:'block', marginTop:4, color:'var(--accent-gold)', fontSize:17 }}>{myItems.filter(row => row.variation !== null && row.variation >= 5).length}</strong><small style={{ color:'var(--text-muted)', fontSize:9 }}>média atual vs 30 dias</small></div>
+        <div style={{ padding:'10px 11px', border:'1px solid rgba(56,189,248,0.25)', background:'rgba(56,189,248,0.06)', borderRadius:7 }}><div style={{ color:'var(--text-muted)', fontSize:9, textTransform:'uppercase', fontWeight:800 }}>Demanda alta</div><strong style={{ display:'block', marginTop:4, color:'var(--accent-primary)', fontSize:17 }}>{myItems.filter(row => row.demand.label === 'Alta').length}</strong><small style={{ color:'var(--text-muted)', fontSize:9 }}>negociações por anúncio</small></div>
+        <div style={{ padding:'10px 11px', border:'1px solid rgba(167,139,250,0.25)', background:'rgba(167,139,250,0.06)', borderRadius:7 }}><div style={{ color:'var(--text-muted)', fontSize:9, textTransform:'uppercase', fontWeight:800 }}>Acima do mercado</div><strong style={{ display:'block', marginTop:4, color:'var(--accent-purple)', fontSize:17 }}>{myItems.filter(row => row.priceReading.label === 'Acima do mercado').length}</strong><small style={{ color:'var(--text-muted)', fontSize:9 }}>avaliar ajuste ou desconto</small></div>
+      </div>}
       {filtersOpen && (
         <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(175px,1fr))', gap:8, marginBottom:12, padding:10, background:'rgba(56,189,248,0.04)', border:'1px solid rgba(56,189,248,0.18)', borderRadius:7 }}>
           {[
@@ -1864,7 +1905,7 @@ function TrendsTab({ catalog, trendData, trendDataFetchedAt, loading, onRefresh 
               </div>
             </div>
           ))}
-          <button onClick={() => setFilters({ avgSellMin:'', avgSellMax:'', monthAvgMin:'', monthAvgMax:'', minSellMin:'', minSellMax:'', maxSellMin:'', maxSellMax:'', listingsMin:'', listingsMax:'', negotiationsMin:'', negotiationsMax:'', variationMin:'', variationMax:'' })} style={{ alignSelf:'end', padding:'7px 10px', border:'1px solid rgba(251,113,133,0.28)', borderRadius:5, background:'rgba(251,113,133,0.07)', color:'var(--accent-red)', cursor:'pointer', fontSize:11, fontWeight:700 }}>Limpar filtros</button>
+          <button onClick={() => { setFilters({ avgSellMin:'', avgSellMax:'', monthAvgMin:'', monthAvgMax:'', minSellMin:'', minSellMax:'', maxSellMin:'', maxSellMax:'', listingsMin:'', listingsMax:'', negotiationsMin:'', negotiationsMax:'', variationMin:'', variationMax:'' }); setStockFilter('all'); }} style={{ alignSelf:'end', padding:'7px 10px', border:'1px solid rgba(251,113,133,0.28)', borderRadius:5, background:'rgba(251,113,133,0.07)', color:'var(--accent-red)', cursor:'pointer', fontSize:11, fontWeight:700 }}>Limpar filtros</button>
         </div>
       )}
 
@@ -1878,7 +1919,7 @@ function TrendsTab({ catalog, trendData, trendDataFetchedAt, loading, onRefresh 
       ) : (
         <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
           {filtered.map(row => {
-            const { item, trend: t, listingUrl, variation, recommended, priceDiff } = row;
+            const { item, trend: t, listingUrl, variation, recommended, discountRecommended, priceDiff, demand, demandRatio, focusScore, priceReading, isSoldOut } = row;
 
             return (
               <div key={item.id} style={{ background:'var(--bg-card)', border:'1px solid var(--border-subtle)', borderRadius:8, padding:'12px 14px' }}>
@@ -1887,6 +1928,7 @@ function TrendsTab({ catalog, trendData, trendDataFetchedAt, loading, onRefresh 
                     <div style={{ display:'flex', alignItems:'center', gap:7, marginBottom:4, flexWrap:'wrap' }}>
                       <span style={{ fontFamily:'"Exo 2",sans-serif', fontSize:13, fontWeight:700, color:'var(--text-primary)' }}>{item.title}</span>
                       {item.quality !== null && item.quality !== undefined && String(item.quality).trim() !== '' && Number(item.quality) > 0 && <span style={{ fontSize:9, padding:'1px 5px', borderRadius:3, background:'rgba(255,200,0,0.1)', color:'var(--accent-gold)', border:'1px solid rgba(255,200,0,0.25)', fontWeight:700 }}>★ {item.quality}</span>}
+                      {isSoldOut && <span style={{ display:'inline-flex', alignItems:'center', gap:4, fontSize:9, padding:'2px 6px', borderRadius:3, background:'rgba(251,113,133,0.13)', color:'var(--accent-red)', border:'1px solid rgba(251,113,133,0.38)', fontWeight:800, textTransform:'uppercase', letterSpacing:'0.04em' }}><Archive size={10}/> Esgotado</span>}
                       {variation !== null && (
                         <span style={{ display:'flex', alignItems:'center', gap:3, fontSize:10, color: variation>=0?'var(--accent-green)':'var(--accent-red)', fontWeight:700 }}>
                           {variation >= 0 ? <TrendingUp size={10}/> : <TrendingDown size={10}/>}
@@ -1908,15 +1950,22 @@ function TrendsTab({ catalog, trendData, trendDataFetchedAt, loading, onRefresh 
                         <div style={{ fontSize:9, color:'var(--text-muted)' }}>Recomendado</div>
                       </div>
                     </div>
+                    <div style={{ display:'grid', gridTemplateColumns:'repeat(4,minmax(0,1fr))', gap:6, marginTop:7 }}>
+                      <div style={{ padding:'6px 8px', border:'1px solid rgba(52,211,153,0.22)', background:'rgba(52,211,153,0.045)', borderRadius:5 }}><div style={{ fontSize:9, color:'var(--text-muted)' }}>Demanda</div><strong style={{ display:'block', marginTop:2, color:demand.color, fontSize:11 }}>{demand.label}</strong><small style={{ color:'var(--text-muted)', fontSize:9 }}>{demandRatio.toFixed(2)} negoc./anúncio</small></div>
+                      <div style={{ padding:'6px 8px', border:'1px solid rgba(56,189,248,0.22)', background:'rgba(56,189,248,0.045)', borderRadius:5 }}><div style={{ fontSize:9, color:'var(--text-muted)' }}>Foco sugerido</div><strong style={{ display:'block', marginTop:2, color:'var(--accent-primary)', fontSize:11 }}>{focusScore}/100</strong><small style={{ color:'var(--text-muted)', fontSize:9 }}>{focusScore >= 60 ? 'priorizar' : 'acompanhar'}</small></div>
+                      <div style={{ padding:'6px 8px', border:'1px solid rgba(251,191,36,0.22)', background:'rgba(251,191,36,0.045)', borderRadius:5 }}><div style={{ fontSize:9, color:'var(--text-muted)' }}>Preço para vender bem</div><strong style={{ display:'block', marginTop:2, color:'var(--accent-gold)', fontFamily:'Share Tech Mono,monospace', fontSize:11 }}>{recommended ? ptMoney(recommended) : '—'}</strong><small style={{ color:'var(--text-muted)', fontSize:9 }}>≈ 2% abaixo da média</small></div>
+                      <div style={{ padding:'6px 8px', border:'1px solid rgba(167,139,250,0.22)', background:'rgba(167,139,250,0.045)', borderRadius:5 }}><div style={{ fontSize:9, color:'var(--text-muted)' }}>Preço promocional</div><strong style={{ display:'block', marginTop:2, color:'var(--accent-purple)', fontFamily:'Share Tech Mono,monospace', fontSize:11 }}>{discountRecommended ? ptMoney(discountRecommended) : '—'}</strong><small style={{ color:'var(--text-muted)', fontSize:9 }}>≈ 10% abaixo</small></div>
+                    </div>
+                    <div style={{ marginTop:6, fontSize:10, color:priceReading.color, fontWeight:700 }}>Leitura do seu anúncio: {priceReading.label}</div>
                   </div>
-                  <div style={{ textAlign:'right', flexShrink:0 }}>
-                    <div style={{ fontSize:11, color:'var(--text-muted)', marginBottom:3 }}>Seu preço:</div>
-                    <div style={{ fontFamily:'Michroma,sans-serif', fontSize:14, fontWeight:800, color:'var(--accent-primary)' }}>{ptMoney(item.price)}</div>
-                    {priceDiff !== null && (
-                      <div style={{ fontSize:10, marginTop:2, color: priceDiff > 0 ? 'var(--accent-red)' : priceDiff < 0 ? 'var(--accent-green)' : 'var(--text-muted)' }}>
-                        {priceDiff > 0 ? `Abaixo do recomendado por ${ptMoney(priceDiff)}` : priceDiff < 0 ? `Acima do recomendado por ${ptMoney(-priceDiff)}` : 'No preço ideal'}
+                    <div style={{ textAlign:'right', flexShrink:0 }}>
+                      <div style={{ fontSize:11, color:'var(--text-muted)', marginBottom:3 }}>Seu preço:</div>
+                      <div style={{ fontFamily:'Michroma,sans-serif', fontSize:14, fontWeight:800, color:'var(--accent-primary)' }}>{ptMoney(item.price)}</div>
+                      {priceDiff !== null && (
+                      <div title={priceDiff > 0 ? `Seu preço é ${ptMoney(priceDiff)} aUEC mais barato que o recomendado de ${ptMoney(recommended)} aUEC.` : priceDiff < 0 ? `Seu preço é ${ptMoney(-priceDiff)} aUEC mais caro que o recomendado de ${ptMoney(recommended)} aUEC.` : `Seu preço é igual ao recomendado: ${ptMoney(recommended)} aUEC.`} style={{ maxWidth:150, fontSize:10, lineHeight:1.25, marginTop:2, color: priceDiff > 0 ? 'var(--accent-green)' : priceDiff < 0 ? 'var(--accent-red)' : 'var(--text-muted)' }}>
+                        {priceDiff > 0 ? `${ptMoney(priceDiff)} aUEC mais barato` : priceDiff < 0 ? `${ptMoney(-priceDiff)} aUEC mais caro` : 'No preço recomendado'}
                       </div>
-                    )}
+                      )}
                     <div style={{ fontSize:10, color:'var(--text-muted)', marginTop:3 }}>
                       {t.negotiations_count} negoc. · {t.listings_count_sell} anúncios
                     </div>
@@ -1937,6 +1986,18 @@ function TrendsTab({ catalog, trendData, trendDataFetchedAt, loading, onRefresh 
                       </div>
                       <span style={{ fontSize:10, color:'var(--text-muted)', fontFamily:'Share Tech Mono,monospace' }}>{(referenceAds[String(item.id)] || []).length}/3 encontrados</span>
                     </div>
+                    {(referenceAds[String(item.id)] || []).length > 0 && (() => {
+                      const competitorRecommendation = recommendDiscount({ currentPrice:item.price, competitorPrices:(referenceAds[String(item.id)] || []).map(ad => ad.price), undercutPercent:1, maxDiscountPercent:10 });
+                      const targetToBeat = competitorRecommendation.competitorLowest ? Math.max(1, Math.floor(competitorRecommendation.competitorLowest * 0.99)) : null;
+                      const discountLimitPrice = competitorRecommendation.previousPrice ? Math.max(1, competitorRecommendation.previousPrice - Math.floor(competitorRecommendation.previousPrice * 0.10)) : null;
+                      const cappedByLimit = targetToBeat !== null && competitorRecommendation.suggestedPrice !== null && competitorRecommendation.suggestedPrice > targetToBeat;
+                      return <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(170px,1fr))', gap:7, marginBottom:9, padding:'8px 9px', border:'1px solid rgba(52,211,153,0.22)', background:'rgba(52,211,153,0.05)', borderRadius:6 }}>
+                        <div><span style={{ display:'block', color:'var(--text-muted)', fontSize:9 }}>Menor concorrente</span><strong style={{ color:'var(--text-primary)', fontFamily:'Share Tech Mono,monospace', fontSize:12 }}>{competitorRecommendation.competitorLowest ? ptMoney(competitorRecommendation.competitorLowest) : '—'}</strong></div>
+                        <div><span style={{ display:'block', color:'var(--text-muted)', fontSize:9 }}>Alvo para vencer</span><strong style={{ color:'var(--accent-green)', fontFamily:'Share Tech Mono,monospace', fontSize:12 }}>{targetToBeat ? ptMoney(targetToBeat) : '—'}</strong><small style={{ display:'block', color:'var(--text-muted)', fontSize:8 }}>1% abaixo do menor</small></div>
+                        <div><span style={{ display:'block', color:'var(--text-muted)', fontSize:9 }}>Preço com limite de desconto</span><strong style={{ color:'var(--accent-gold)', fontFamily:'Share Tech Mono,monospace', fontSize:12 }}>{competitorRecommendation.suggestedPrice ? ptMoney(competitorRecommendation.suggestedPrice) : '—'}</strong><small style={{ display:'block', color:'var(--text-muted)', fontSize:8 }}>mínimo permitido: {discountLimitPrice ? ptMoney(discountLimitPrice) : '—'}</small></div>
+                        <div><span style={{ display:'block', color:'var(--text-muted)', fontSize:9 }}>Leitura</span><strong style={{ color:competitorRecommendation.status === 'already_competitive' ? 'var(--accent-green)' : 'var(--accent-gold)', fontSize:11 }}>{competitorRecommendation.status === 'already_competitive' ? 'Seu preço já é competitivo' : competitorRecommendation.status === 'discount_recommended' ? (cappedByLimit ? 'Anúncio do concorrente vence' : `Reduzir ${ptMoney(competitorRecommendation.discountValue)}`) : 'Dados insuficientes'}</strong></div>
+                      </div>;
+                    })()}
                     {referenceLoadingId === String(item.id) ? (
                       <div style={{ padding:'12px 8px', color:'var(--text-muted)', fontSize:11 }}>Consultando anúncios ativos da UEX...</div>
                     ) : referenceErrors[String(item.id)] ? (

@@ -148,6 +148,18 @@ export function dequeueBlueprint(bpId) {
   return q;
 }
 
+// Move uma blueprint na fila sem alterar quantidade, progresso aplicado ou ingredientes.
+export function moveQueuedBlueprint(bpId, direction) {
+  const q = loadQueue();
+  const index = q.queuedBlueprints.findIndex(bp => String(bp.bpId) === String(bpId));
+  const target = direction === 'up' ? index - 1 : index + 1;
+  if (index < 0 || target < 0 || target >= q.queuedBlueprints.length) return q;
+  const [item] = q.queuedBlueprints.splice(index, 1);
+  q.queuedBlueprints.splice(target, 0, item);
+  saveQueue(q);
+  return q;
+}
+
 // Update quantity of a queued blueprint
 export function updateQueuedQty(bpId, quantity) {
   const q = loadQueue();
@@ -299,6 +311,7 @@ function getVaultCollectedBase(stockEntries, materialName, qualityMin, requiredU
 export function calcShoppingList(queue, stockEntries, inventoryItems = null) {
   const map = {};
   const EPS = 1e-9;
+  let materialOrderIndex = 0;
   const newItem = (key, name, qualityMin, qualityOperator, unit, isManual) => ({
     key,
     material_name: name,
@@ -312,6 +325,7 @@ export function calcShoppingList(queue, stockEntries, inventoryItems = null) {
     unit:          normalizeCargoUnit(unit || 'un'),
     usedBy: [],
     is_manual:     isManual,
+    queue_order:   materialOrderIndex++,
   });
 
   for (const bp of queue.queuedBlueprints) {
@@ -394,7 +408,7 @@ export function calcShoppingList(queue, stockEntries, inventoryItems = null) {
         applied_total: parseFloat(Number(fromBase(roundCargo(item.applied_base), item.unit)).toFixed(9)),
         manual_total: parseFloat(Number(fromBase(roundCargo(item.manual_base), item.unit)).toFixed(9)),
       };
-    }).sort((a,b) => b.remaining - a.remaining);
+    }).sort((a,b) => a.queue_order - b.queue_order || b.remaining - a.remaining);
 }
 
 // Resumo de prontidão da fila sem consumir ou alterar nenhum estoque.
